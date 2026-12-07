@@ -33,6 +33,7 @@ describe('safeImageUrl', () => {
     'data:image/png;charset=utf-8;base64,aGVsbG8=',
     'data:image/png;base64,aGVsbG8?',
     'data:image/png;base64,aGVsbG8===',
+    'data:image/png;base64,AB==',
     `data:image/png;base64,${'A'.repeat(1_500_000)}`,
   ])('rejects untrusted image URL %s', (url) => {
     expect(safeImageUrl(url)).toBeNull();
