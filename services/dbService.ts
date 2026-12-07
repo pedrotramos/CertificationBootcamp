@@ -15,6 +15,22 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
+export type ReviewUnavailableReason = 'LOW_EFFORT' | 'EXPIRED' | 'NO_RESULT';
+
+export interface ReviewQuestionsResult {
+  questions: Question[];
+  reviewAvailable: boolean;
+  reason?: ReviewUnavailableReason;
+  unavailableMessage?: string;
+}
+
+export const RESPONSE_TOO_LARGE_USER_MESSAGE = 'Conteúdo temporariamente indisponível, avise o suporte.';
+
+export function userFacingApiErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === 'RESPONSE_TOO_LARGE') return RESPONSE_TOO_LARGE_USER_MESSAGE;
+  return error instanceof Error ? error.message : fallback;
+}
+
 const cache = new Map<string, CacheEntry<any>>();
 
 // Cleanup function to remove expired entries
@@ -137,7 +153,9 @@ const SESSION_TOKEN_KEY = 'sessionToken';
 
 function getSessionToken(): string | null {
   try {
-    return localStorage.getItem(SESSION_TOKEN_KEY);
+    // Drop tokens written by older builds and keep the active session tab-scoped.
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    return sessionStorage.getItem(SESSION_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -146,22 +164,30 @@ function getSessionToken(): string | null {
 function clearSessionToken(): void {
   cache.clear(); // respostas em cache pertencem ao usuário que está saindo
   try {
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
     localStorage.removeItem(SESSION_TOKEN_KEY);
   } catch {
     /* ignore */
   }
 }
 
-// Sessão de admin (e-mail + OTP já validado), enviada nas rotas protegidas do backend
-let adminAuth: { email: string; otp: string } | null = null;
+// Token administrativo fica só em memória; o OTP é fallback enquanto o backend migra o contrato.
+let adminAuth: { email: string; otp: string; token?: string } | null = null;
 
 function adminHeaders(): Record<string, string> {
+  if (adminAuth?.token) return { Authorization: `Bearer ${adminAuth.token}` };
   return adminAuth ? { 'X-Admin-Email': adminAuth.email, 'X-Admin-Otp': adminAuth.otp } : {};
 }
 
 /** Erro de uma chamada à API: mantém o status HTTP e o código do backend (ex.: FORBIDDEN, RATE_LIMITED). */
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number, public readonly code?: string, public readonly availableAt?: string) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly availableAt?: string,
+    public readonly remainingSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -184,7 +210,25 @@ function errorCodeFromBody(body: unknown): string | undefined {
   return undefined;
 }
 
-async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T> {
+function remainingSecondsFromBody(body: unknown): number | undefined {
+  if (body === null || typeof body !== 'object' || !('error' in body)) return undefined;
+  const error = (body as { error?: Record<string, unknown> }).error;
+  if (!error || typeof error !== 'object') return undefined;
+
+  for (const key of ['remainingSeconds', 'remainingActiveSeconds', 'retryAfterSeconds']) {
+    const value = error[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.ceil(value));
+  }
+
+  const minimum = error.minActiveSeconds;
+  const active = error.activeSeconds;
+  if (typeof minimum === 'number' && Number.isFinite(minimum) && typeof active === 'number' && Number.isFinite(active)) {
+    return Math.max(0, Math.ceil(minimum - active));
+  }
+  return undefined;
+}
+
+async function apiRequest<T>(endpoint: string, options?: RequestInit, unwrap = true): Promise<T> {
   // `headers` é separado de `...rest` para não sobrescrever o Content-Type ao enviar cabeçalhos extras
   const { headers, ...rest } = options ?? {};
   const token = getSessionToken();
@@ -220,10 +264,49 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
     if (code === 'SESSION_INVALID') {
       clearSessionToken();
     }
-    throw new ApiError(errorMessageFromBody(body, `Request failed (${response.status})`), response.status, code, availableAtFromBody(body));
+    throw new ApiError(
+      errorMessageFromBody(body, `Request failed (${response.status})`),
+      response.status,
+      code,
+      availableAtFromBody(body),
+      remainingSecondsFromBody(body),
+    );
   }
 
-  return unwrapApiBody<T>(body);
+  return unwrap ? unwrapApiBody<T>(body) : body as T;
+}
+
+function parseReviewQuestionsResponse(body: unknown): ReviewQuestionsResult {
+  if (Array.isArray(body)) {
+    return { questions: body as Question[], reviewAvailable: body.length > 0 };
+  }
+  if (!body || typeof body !== 'object') return { questions: [], reviewAvailable: false };
+
+  const envelope = body as { data?: unknown; reviewAvailable?: unknown; reason?: unknown };
+  const questions = Array.isArray(envelope.data) ? envelope.data as Question[] : [];
+  const reason = ['LOW_EFFORT', 'EXPIRED', 'NO_RESULT'].includes(String(envelope.reason))
+    ? envelope.reason as ReviewUnavailableReason
+    : undefined;
+  return {
+    questions,
+    reviewAvailable: typeof envelope.reviewAvailable === 'boolean' ? envelope.reviewAvailable : questions.length > 0,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/** Carrega a revisão, tratando respostas HTTP esperadas quando a revisão não está disponível. */
+export async function loadReviewQuestions(userId: string, exam: string, resultId?: string): Promise<ReviewQuestionsResult> {
+  try {
+    return await dbService.getAnsweredQuestions(userId, exam, resultId);
+  } catch (error) {
+    if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+      return { questions: [], reviewAvailable: false };
+    }
+    if (error instanceof ApiError && error.status === 503 && error.code === 'RESPONSE_TOO_LARGE') {
+      return { questions: [], reviewAvailable: false, unavailableMessage: RESPONSE_TOO_LARGE_USER_MESSAGE };
+    }
+    throw error;
+  }
 }
 
 export const dbService = {
@@ -253,8 +336,8 @@ export const dbService = {
   /** Usuário dono da sessão (null se o OTP foi validado mas o cadastro ainda não foi feito). */
   getCurrentUser: async (): Promise<User | null> => apiRequest<User | null>('/users/me'),
 
-  setAdminAuth: (email: string, otp: string): void => {
-    adminAuth = { email, otp };
+  setAdminAuth: (email: string, otp: string, token?: string): void => {
+    adminAuth = { email, otp, token };
   },
 
   clearAdminAuth: (): void => {
@@ -263,7 +346,7 @@ export const dbService = {
 
   getAdminResultsDashboard: async (email: string, otp: string): Promise<AdminResultsDashboardData> =>
     apiRequest<AdminResultsDashboardData>('/admin/results-dashboard', {
-      headers: { 'X-Admin-Email': email, 'X-Admin-Otp': otp },
+      headers: adminAuth?.email === email ? adminHeaders() : { 'X-Admin-Email': email, 'X-Admin-Otp': otp },
     }),
 
   /** Inicia ou retoma a prova no servidor; devolve o tempo restante (fonte da verdade do cronômetro). */
@@ -318,10 +401,45 @@ export const dbService = {
     return data;
   },
 
-  /** Todas as perguntas de uma prova (ordem: categoria, id) — uso administrativo. */
+  /** Todas as perguntas de uma prova, seguindo a paginação listAll do backend. */
   listAllQuestionsForExam: async (exam: string): Promise<Question[]> => {
     const q = encodeURIComponent(exam.trim());
-    return apiRequest<Question[]>(`/questions?exam=${q}&listAll=1`, { headers: adminHeaders() });
+    const pageSize = 500;
+    const questions: Question[] = [];
+    let page = 1;
+    let offset: number | undefined;
+
+    while (true) {
+      const offsetQuery = offset === undefined ? '' : `&offset=${encodeURIComponent(String(offset))}`;
+      const body = await apiRequest<unknown>(
+        `/questions?exam=${q}&listAll=1&page=${page}&pageSize=${pageSize}${offsetQuery}`,
+        { headers: adminHeaders() },
+        false,
+      );
+      // Compatibilidade com versões antigas que devolviam diretamente Question[].
+      if (Array.isArray(body)) return questions.concat(body as Question[]);
+      if (!body || typeof body !== 'object') return questions;
+
+      const envelope = body as { data?: unknown; hasMore?: unknown; truncated?: unknown; nextOffset?: unknown; total?: unknown };
+      const batch = Array.isArray(envelope.data) ? envelope.data as Question[] : [];
+      questions.push(...batch);
+      const nextOffset = typeof envelope.nextOffset === 'number' && Number.isInteger(envelope.nextOffset)
+        ? envelope.nextOffset
+        : undefined;
+      const hasMore = typeof envelope.hasMore === 'boolean'
+        ? envelope.hasMore
+        : envelope.truncated === true
+          || (nextOffset !== undefined && typeof envelope.total === 'number' && nextOffset < envelope.total);
+      if (!hasMore || batch.length === 0) return questions;
+      if (nextOffset !== undefined && nextOffset > (offset ?? 0)) {
+        offset = nextOffset;
+      } else if (offset !== undefined) {
+        offset += batch.length;
+      } else {
+        // Backends antigos não enviam nextOffset: mantém a paginação por número de página.
+        page += 1;
+      }
+    }
   },
 
   /** Lista paginada por prova; `search` ativa ordenação por relevância (busca semântica leve no servidor). */
@@ -329,6 +447,7 @@ export const dbService = {
     exam: string;
     page?: number;
     pageSize?: number;
+    offset?: number;
     search?: string;
     category?: string;
   }): Promise<BrowseQuestionsResponse> => {
@@ -336,6 +455,7 @@ export const dbService = {
     const page = params.page ?? 1;
     const pageSize = params.pageSize ?? 25;
     let qs = `?exam=${e}&page=${encodeURIComponent(String(page))}&pageSize=${encodeURIComponent(String(pageSize))}`;
+    if (params.offset !== undefined) qs += `&offset=${encodeURIComponent(String(params.offset))}`;
     const s = (params.search ?? '').trim();
     if (s.length >= 2) {
       qs += `&search=${encodeURIComponent(s)}`;
@@ -344,7 +464,11 @@ export const dbService = {
     if (cat) {
       qs += `&category=${encodeURIComponent(cat)}`;
     }
-    return apiRequest<BrowseQuestionsResponse>(`/questions/browse${qs}`, { headers: adminHeaders() });
+    const response = await apiRequest<BrowseQuestionsResponse>(`/questions/browse${qs}`, { headers: adminHeaders() });
+    if (response.hasMore === undefined && response.nextOffset !== undefined) {
+      return { ...response, hasMore: response.nextOffset < response.total };
+    }
+    return response;
   },
 
   updateQuestion: async (id: string, question: Omit<Question, '_id'>): Promise<Question> => {
@@ -366,16 +490,17 @@ export const dbService = {
   },
 
   /** Questões (com gabarito) de uma tentativa enviada; sem `resultId`, a mais recente. */
-  getAnsweredQuestions: async (userId: string, exam: string, resultId?: string): Promise<Question[]> => {
+  getAnsweredQuestions: async (userId: string, exam: string, resultId?: string): Promise<ReviewQuestionsResult> => {
     const cacheKey = `getAnsweredQuestions:${userId}:${exam}:${resultId ?? 'latest'}`;
-    const cached = getCachedData<Question[]>(cacheKey);
+    const cached = getCachedData<ReviewQuestionsResult>(cacheKey);
     if (cached !== null) {
       return cached;
     }
 
     const resultQuery = resultId ? `&resultId=${encodeURIComponent(resultId)}` : '';
     const endpoint = `/results/user/${encodeURIComponent(userId)}/questions?exam=${encodeURIComponent(exam)}${resultQuery}`;
-    const data = await apiRequest<Question[]>(endpoint);
+    const response = await apiRequest<unknown>(endpoint, undefined, false);
+    const data = parseReviewQuestionsResponse(response);
     setCachedData(cacheKey, data);
     return data;
   },
@@ -428,13 +553,22 @@ export const dbService = {
     });
   },
 
-  validateOTP: async (email: string, otp: string): Promise<{ valid: boolean; message?: string; token?: string }> => {
-    const result = await apiRequest<{ valid: boolean; message?: string; token?: string }>('/otp/validate', {
+  validateOTP: async (
+    email: string,
+    otp: string,
+    options: { admin?: boolean } = {},
+  ): Promise<{ valid: boolean; message?: string; token?: string; adminToken?: string; admin_token?: string }> => {
+    const result = await apiRequest<{ valid: boolean; message?: string; token?: string; adminToken?: string; admin_token?: string }>('/otp/validate', {
       method: 'POST',
       body: JSON.stringify({ email, otp }),
     });
-    if (result.valid && result.token) {
-      localStorage.setItem(SESSION_TOKEN_KEY, result.token);
+    if (result.valid && result.token && !options.admin) {
+      try {
+        sessionStorage.setItem(SESSION_TOKEN_KEY, result.token);
+        localStorage.removeItem(SESSION_TOKEN_KEY);
+      } catch {
+        // Storage can be disabled; the server validation remains successful for this request.
+      }
     }
     return result;
   },

@@ -5,16 +5,17 @@ import { dbService } from './dbService';
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('dbService.logout', () => {
   it('descarta o token na hora e pede ao servidor para revogá-lo', async () => {
-    localStorage.setItem('sessionToken', 'token-atual');
+    sessionStorage.setItem('sessionToken', 'token-atual');
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: { revoked: true } }) });
     vi.stubGlobal('fetch', fetchMock);
 
     const promessa = dbService.logout();
-    expect(localStorage.getItem('sessionToken')).toBeNull();      // já saiu, antes da resposta do servidor
+    expect(sessionStorage.getItem('sessionToken')).toBeNull();      // já saiu, antes da resposta do servidor
     expect(dbService.hasSession()).toBe(false);
     await promessa;
 
@@ -32,10 +33,10 @@ describe('dbService.logout', () => {
   });
 
   it('falha de rede não impede o logout local', async () => {
-    localStorage.setItem('sessionToken', 'token-atual');
+    sessionStorage.setItem('sessionToken', 'token-atual');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect(dbService.logout()).resolves.toBeUndefined();
-    expect(localStorage.getItem('sessionToken')).toBeNull();
+    expect(sessionStorage.getItem('sessionToken')).toBeNull();
   });
 });

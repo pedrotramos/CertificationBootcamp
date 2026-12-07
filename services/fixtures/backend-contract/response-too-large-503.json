@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "RESPONSE_TOO_LARGE",
+    "message": "Response too large"
+  }
+}

@@ -12,12 +12,16 @@ export interface Option {
   id: string;
   text?: string;
   imageUrl?: string;
+  /** Backend true quando a imagem foi omitida da resposta (ex.: inválida ou acima do orçamento). */
+  imageOmitted?: boolean;
 }
 
 export interface Question {
   _id?: ObjectId;
   enunciado: string;
   enunciadoImageUrl?: string;
+  /** Backend true quando a imagem do enunciado foi omitida da resposta. */
+  enunciadoImageOmitted?: boolean;
   options: Option[];
   // Ausentes nas questões da prova: o servidor só envia gabarito e explicação depois que a prova é entregue
   correctOptionId?: string;
@@ -32,6 +36,11 @@ export interface BrowseQuestionsResponse {
   total: number;
   page: number;
   pageSize: number;
+  offset?: number;
+  returned?: number;
+  truncated?: boolean;
+  nextOffset?: number;
+  hasMore?: boolean;
   semanticRanked: boolean;
   searchMatchMode?: 'strict' | 'relaxed';
 }
@@ -45,6 +54,13 @@ export interface ExamResult {
   exam: string;
   /** true quando o servidor encerrou a tentativa por tempo esgotado (as respostas não foram aproveitadas) */
   expired?: boolean;
+  /** false quando o backend não libera o gabarito/revisão desta tentativa. */
+  reviewAvailable?: boolean;
+  /** Motivo retornado pelo endpoint de revisão: LOW_EFFORT, EXPIRED ou NO_RESULT. */
+  reason?: string;
+  reviewReason?: string;
+  /** Mensagem local quando o backend não consegue entregar o corpo da revisão. */
+  reviewUnavailableMessage?: string;
   /** número da tentativa do usuário nesta prova (1, 2, …) */
   attempt?: number;
   answers: {

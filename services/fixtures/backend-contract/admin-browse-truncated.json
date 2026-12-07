@@ -1,0 +1,33 @@
+{
+  "data": {
+    "questions": [
+      {
+        "_id": "000000000000000000000020",
+        "exam": "P",
+        "category": "C",
+        "enunciado": "Q000",
+        "options": []
+      },
+      {
+        "_id": "000000000000000000000021",
+        "exam": "P",
+        "category": "C",
+        "enunciado": "Q001",
+        "options": []
+      },
+      {
+        "_id": "000000000000000000000022",
+        "exam": "P",
+        "category": "C",
+        "enunciado": "Q002",
+        "options": []
+      }
+    ],
+    "total": 10,
+    "page": 1,
+    "pageSize": 10,
+    "semanticRanked": false,
+    "truncated": true,
+    "nextOffset": 3
+  }
+}

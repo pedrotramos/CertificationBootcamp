@@ -3,6 +3,9 @@ import { dbService } from '../services/dbService';
 import type { Question } from '../types';
 import Button from './Button';
 import QuestionView from './QuestionView';
+import SafeHtml from './SafeHtml';
+import { safeImageUrl } from '../services/safeImageUrl';
+import { confirmAndRemoveImage, hasUnreplacedOmittedImages, resolveEditedImageInput } from '../services/imageEdit';
 
 function optionIdForIndex(index: number): string {
     if (index >= 0 && index < 26) {
@@ -11,9 +14,16 @@ function optionIdForIndex(index: number): string {
     return `x${index}`;
 }
 
-function withSequentialOptionIds(
-    rows: { id: string; text: string; imageUrl?: string }[]
-): { id: string; text: string; imageUrl?: string }[] {
+interface EditableOptionRow {
+    id: string;
+    text: string;
+    imageUrl?: string;
+    originalImageUrl?: string;
+    imageOmitted?: boolean;
+    imageRemoved?: boolean;
+}
+
+function withSequentialOptionIds(rows: EditableOptionRow[]): EditableOptionRow[] {
     return rows.map((opt, i) => ({ ...opt, id: optionIdForIndex(i) }));
 }
 
@@ -58,6 +68,10 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [exploreExam, setExploreExam] = useState('');
     const [list, setList] = useState<Question[]>([]);
     const [browseTotal, setBrowseTotal] = useState(0);
+    const [browseHasMore, setBrowseHasMore] = useState<boolean | undefined>();
+    const [browseNextOffset, setBrowseNextOffset] = useState<number | undefined>();
+    const [browseOffset, setBrowseOffset] = useState<number | undefined>();
+    const [browseOffsetHistory, setBrowseOffsetHistory] = useState<Array<number | undefined>>([undefined]);
     const [page, setPage] = useState(1);
     const [searchInput, setSearchInput] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -75,7 +89,8 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [editExam, setEditExam] = useState('');
     const [editEnunciado, setEditEnunciado] = useState('');
     const [editEnunciadoImageUrl, setEditEnunciadoImageUrl] = useState('');
-    const [editOptions, setEditOptions] = useState<{ id: string; text: string; imageUrl?: string }[]>([]);
+    const [editEnunciadoImageRemoved, setEditEnunciadoImageRemoved] = useState(false);
+    const [editOptions, setEditOptions] = useState<EditableOptionRow[]>([]);
     const [editCorrectId, setEditCorrectId] = useState('');
     const [editExplanation, setEditExplanation] = useState('');
     const [previewPick, setPreviewPick] = useState<string | undefined>();
@@ -91,6 +106,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
 
     useEffect(() => {
         setPage(1);
+        setBrowseOffset(undefined);
+        setBrowseNextOffset(undefined);
+        setBrowseOffsetHistory([undefined]);
     }, [debouncedSearch, exploreCategory]);
 
     useEffect(() => {
@@ -122,6 +140,10 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         if (!otpValidated || !exploreExam.trim()) {
             setList([]);
             setBrowseTotal(0);
+            setBrowseHasMore(undefined);
+            setBrowseNextOffset(undefined);
+            setBrowseOffset(undefined);
+            setBrowseOffsetHistory([undefined]);
             setSemanticRanked(false);
             setSearchMatchMode(undefined);
             setListError(null);
@@ -136,6 +158,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: categoryForApi || undefined,
             })
@@ -143,9 +166,11 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 if (cancelled) return;
                 setList(res.questions);
                 setBrowseTotal(res.total);
+                setBrowseHasMore(res.hasMore);
+                setBrowseNextOffset(res.nextOffset);
                 setSemanticRanked(res.semanticRanked);
                 setSearchMatchMode(res.searchMatchMode);
-                if (res.page !== page) {
+                if (browseOffset === undefined && res.page !== page) {
                     setPage(res.page);
                 }
             })
@@ -162,9 +187,10 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [otpValidated, exploreExam, page, debouncedSearch, exploreCategory]);
+    }, [otpValidated, exploreExam, page, browseOffset, debouncedSearch, exploreCategory]);
 
     const totalPages = Math.max(1, Math.ceil(browseTotal / BROWSE_PAGE_SIZE) || 1);
+    const displayedOffset = browseOffset ?? (page - 1) * BROWSE_PAGE_SIZE;
 
     useEffect(() => {
         const ids = new Set(editOptions.map((o) => o.id));
@@ -178,10 +204,14 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         setEditExam(q.exam || '');
         setEditEnunciado(q.enunciado || '');
         setEditEnunciadoImageUrl(q.enunciadoImageUrl || '');
+        setEditEnunciadoImageRemoved(false);
         const raw = (q.options || []).map((o) => ({
             id: o.id,
             text: o.text || '',
             imageUrl: o.imageUrl || '',
+            originalImageUrl: o.imageUrl,
+            imageOmitted: o.imageOmitted,
+            imageRemoved: false,
         }));
         const padded =
             raw.length >= 4
@@ -212,13 +242,18 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
 
     const previewQuestion: Question | null = useMemo(() => {
         if (!modalOpen || !editingId) return null;
+        const originalQuestion = list.find((question) => qid(question) === editingId);
         const cleaned = editOptions
-            .map((o) => ({
-                id: o.id.trim().toLowerCase(),
-                text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim(),
-            }))
-            .filter((o) => o.id && (o.text || o.imageUrl));
+            .map((o) => {
+                const imageInput = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved);
+                return {
+                    id: o.id.trim().toLowerCase(),
+                    text: o.text.trim(),
+                    imageUrl: imageInput ? safeImageUrl(imageInput) ?? undefined : undefined,
+                    imageOmitted: imageInput || o.imageRemoved ? false : o.imageOmitted,
+                };
+            })
+            .filter((o) => o.id && (o.text || o.imageUrl || o.imageOmitted));
         const opts =
             cleaned.length > 0
                 ? cleaned
@@ -232,10 +267,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         const cat = editCategory.trim() || 'Categoria';
         const cid = editCorrectId.trim().toLowerCase();
         const fb = opts[0]?.id ?? 'a';
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl, editEnunciadoImageRemoved);
         return {
             category: cat,
             enunciado,
-            enunciadoImageUrl: editEnunciadoImageUrl.trim() || undefined,
+            enunciadoImageUrl: enunciadoImageInput,
+            enunciadoImageOmitted: enunciadoImageInput || editEnunciadoImageRemoved ? false : originalQuestion?.enunciadoImageOmitted,
             options: opts,
             correctOptionId: cid && opts.some((o) => o.id === cid) ? cid : fb,
             explanation: editExplanation.trim() || '<p class="text-slate-400 italic">Sem explicação</p>',
@@ -244,10 +281,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     }, [
         modalOpen,
         editingId,
+        list,
         editCategory,
         editExam,
         editEnunciado,
         editEnunciadoImageUrl,
+        editEnunciadoImageRemoved,
         editOptions,
         editCorrectId,
         editExplanation,
@@ -257,10 +296,29 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const handleOptionChange = (index: number, field: 'text' | 'imageUrl', value: string) => {
         setEditOptions((prev) => {
             const next = [...prev];
-            const row = { ...next[index], [field]: value };
+            const row = { ...next[index], [field]: value, ...(field === 'imageUrl' ? { imageRemoved: false } : {}) };
             next[index] = row;
             return next;
         });
+    };
+
+    const handleRemoveEnunciadoImage = () => {
+        confirmAndRemoveImage(
+            () => window.confirm('Remover a imagem do enunciado? Esta alteração será aplicada ao salvar.'),
+            () => {
+                setEditEnunciadoImageUrl('');
+                setEditEnunciadoImageRemoved(true);
+            },
+        );
+    };
+
+    const handleRemoveOptionImage = (index: number) => {
+        confirmAndRemoveImage(
+            () => window.confirm('Remover a imagem desta alternativa? Esta alteração será aplicada ao salvar.'),
+            () => setEditOptions((prev) => prev.map((option, optionIndex) => optionIndex === index
+                ? { ...option, imageUrl: '', imageRemoved: true }
+                : option)),
+        );
     };
 
     const handleAddOption = () => {
@@ -277,13 +335,26 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const handleSave = async () => {
         if (!editingId || !otpValidated) return;
         setModalError(null);
+        const originalQuestion = list.find((question) => qid(question) === editingId);
         const cleaned = editOptions
-            .map((o) => ({
-                id: o.id.trim().toLowerCase(),
-                text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim(),
-            }))
+            .map((o) => {
+                // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
+                const imageUrl = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved);
+                return {
+                    id: o.id.trim().toLowerCase(),
+                    text: o.text.trim(),
+                    imageUrl,
+                    imageOmitted: imageUrl || o.imageRemoved ? false : o.imageOmitted,
+                };
+            })
             .filter((o) => o.id && (o.text || o.imageUrl));
+        if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
+            return;
+        }
+        for (const option of cleaned) {
+            if (option.imageUrl) option.imageUrl = safeImageUrl(option.imageUrl) ?? undefined;
+        }
         if (cleaned.length < 4) {
             setModalError('É necessário pelo menos quatro alternativas válidas.');
             return;
@@ -297,6 +368,16 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             setModalError('Selecione a opção correta entre as alternativas válidas.');
             return;
         }
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl, editEnunciadoImageRemoved) || '';
+        if (originalQuestion && hasUnreplacedOmittedImages(
+            originalQuestion.enunciadoImageOmitted,
+            editEnunciadoImageUrl,
+            editOptions,
+            editEnunciadoImageRemoved,
+        )) {
+            setModalError('Substitua as imagens marcadas como indisponíveis antes de salvar para não removê-las do cadastro.');
+            return;
+        }
         const payload: Omit<Question, '_id'> = {
             exam: editExam.trim(),
             category: editCategory.trim(),
@@ -304,8 +385,14 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             options: cleaned,
             correctOptionId: correct,
             explanation: editExplanation.trim(),
-            enunciadoImageUrl: editEnunciadoImageUrl.trim(),
+            enunciadoImageUrl: enunciadoImageInput
+                ? safeImageUrl(enunciadoImageInput) ?? undefined
+                : undefined,
         };
+        if (enunciadoImageInput && !payload.enunciadoImageUrl) {
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
+            return;
+        }
 
         setSaving(true);
         try {
@@ -314,14 +401,17 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: exploreCategory.trim() || undefined,
             });
             setList(res.questions);
             setBrowseTotal(res.total);
+            setBrowseHasMore(res.hasMore);
+            setBrowseNextOffset(res.nextOffset);
             setSemanticRanked(res.semanticRanked);
             setSearchMatchMode(res.searchMatchMode);
-            if (res.page !== page) {
+            if (browseOffset === undefined && res.page !== page) {
                 setPage(res.page);
             }
             onMutate?.();
@@ -343,14 +433,17 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: exploreCategory.trim() || undefined,
             });
             setList(res.questions);
             setBrowseTotal(res.total);
+            setBrowseHasMore(res.hasMore);
             setSemanticRanked(res.semanticRanked);
+            setBrowseNextOffset(res.nextOffset);
             setSearchMatchMode(res.searchMatchMode);
-            if (res.page !== page) {
+            if (browseOffset === undefined && res.page !== page) {
                 setPage(res.page);
             }
             onMutate?.();
@@ -424,6 +517,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         setExploreExam(e.target.value);
                         setExploreCategory('');
                         setPage(1);
+                        setBrowseOffset(undefined);
+                        setBrowseNextOffset(undefined);
+                        setBrowseOffsetHistory([undefined]);
                     }}
                     disabled={!otpValidated || loadingExams}
                 >
@@ -481,7 +577,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         </span>
                         {browseTotal > 0 && (
                             <span className="tabular-nums">
-                                Página {page} / {totalPages}
+                                Página {page} · Questões {displayedOffset + 1}–{displayedOffset + list.length} de {browseTotal}
                             </span>
                         )}
                     </div>
@@ -521,7 +617,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         <div className="flex flex-wrap items-center justify-center gap-2">
                             <button
                                 type="button"
-                                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                onClick={() => {
+                                    const previousOffset = browseOffsetHistory[browseOffsetHistory.length - 2];
+                                    setBrowseOffset(previousOffset);
+                                    setBrowseOffsetHistory((history) => history.slice(0, -1));
+                                    setPage((p) => Math.max(1, p - 1));
+                                }}
                                 disabled={loadingList || page <= 1}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
@@ -529,8 +630,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                disabled={loadingList || page >= totalPages}
+                                onClick={() => {
+                                    setBrowseOffsetHistory((history) => [...history, browseNextOffset]);
+                                    setBrowseOffset(browseNextOffset);
+                                    setPage((p) => browseHasMore === true ? p + 1 : Math.min(totalPages, p + 1));
+                                }}
+                                disabled={loadingList || !(browseHasMore ?? page < totalPages)}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                                 Próxima
@@ -646,12 +751,11 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                         </svg>
                                     </summary>
                                     <div className="mt-3 p-4 bg-[#1B3139] text-white rounded-sm border-l-4 border-[#FF3621] text-sm leading-relaxed">
-                                        <div
+                                        <SafeHtml
+                                            as="div"
                                             className="text-slate-200 font-medium break-words"
                                             style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
-                                            dangerouslySetInnerHTML={{
-                                                __html: editExplanation.trim() || '<p class="text-slate-400 italic">(vazio)</p>',
-                                            }}
+                                            html={editExplanation.trim() || '<p class="text-slate-400 italic">(vazio)</p>'}
                                         />
                                     </div>
                                 </details>
@@ -693,10 +797,23 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                     <input
                                         className={inputClasses}
                                         value={editEnunciadoImageUrl}
-                                        onChange={(e) => setEditEnunciadoImageUrl(e.target.value)}
+                                        onChange={(e) => {
+                                            setEditEnunciadoImageUrl(e.target.value);
+                                            setEditEnunciadoImageRemoved(false);
+                                        }}
                                         disabled={saving || deleting}
                                         placeholder="Opcional"
                                     />
+                                    {(editEnunciadoImageUrl.trim() || previewQuestion.enunciadoImageOmitted) && !editEnunciadoImageRemoved && (
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveEnunciadoImage}
+                                            className="text-[10px] font-black uppercase text-red-600 hover:text-red-800"
+                                            disabled={saving || deleting}
+                                        >
+                                            Remover imagem
+                                        </button>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <div className="flex justify-between items-center gap-2">
@@ -723,13 +840,25 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                                     onChange={(e) => handleOptionChange(index, 'text', e.target.value)}
                                                     disabled={saving || deleting}
                                                 />
-                                                <input
-                                                    className={`col-span-4 ${optionCellInputClasses}`}
-                                                    placeholder="URL img"
-                                                    value={opt.imageUrl || ''}
-                                                    onChange={(e) => handleOptionChange(index, 'imageUrl', e.target.value)}
-                                                    disabled={saving || deleting}
-                                                />
+                                                <div className="col-span-4 space-y-1">
+                                                    <input
+                                                        className={`w-full ${optionCellInputClasses}`}
+                                                        placeholder="URL img"
+                                                        value={opt.imageUrl || ''}
+                                                        onChange={(e) => handleOptionChange(index, 'imageUrl', e.target.value)}
+                                                        disabled={saving || deleting}
+                                                    />
+                                                    {(opt.imageUrl?.trim() || opt.originalImageUrl?.trim() || opt.imageOmitted) && !opt.imageRemoved && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveOptionImage(index)}
+                                                            className="text-[9px] font-black uppercase text-red-600 hover:text-red-800"
+                                                            disabled={saving || deleting}
+                                                        >
+                                                            Remover imagem
+                                                        </button>
+                                                    )}
+                                                </div>
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveOption(index)}

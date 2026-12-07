@@ -6,6 +6,8 @@ import Card from './Card';
 import QuestionView from './QuestionView';
 import AdminQuestionExplorer from './AdminQuestionExplorer';
 import AdminResultsDashboard from './AdminResultsDashboard';
+import SafeHtml from './SafeHtml';
+import { safeImageUrl } from '../services/safeImageUrl';
 
 /** IDs enviados à base: letras minúsculas (a–z); na UI exibimos maiúsculas. */
 function optionIdForIndex(index: number): string {
@@ -159,7 +161,7 @@ const Admin: React.FC = () => {
             .map((opt) => ({
                 id: opt.id.trim().toLowerCase(),
                 text: opt.text.trim(),
-                imageUrl: opt.imageUrl?.trim(),
+                imageUrl: opt.imageUrl?.trim() ? safeImageUrl(opt.imageUrl.trim()) ?? undefined : undefined,
             }))
             .filter((opt) => opt.id && (opt.text || opt.imageUrl));
 
@@ -266,9 +268,9 @@ const Admin: React.FC = () => {
         setIsValidatingOtp(true);
         setErrorMsg(null);
         try {
-            const result = await dbService.validateOTP(email.trim(), otp);
+            const result = await dbService.validateOTP(email.trim(), otp, { admin: true });
             if (result.valid) {
-                dbService.setAdminAuth(email.trim(), otp);
+                dbService.setAdminAuth(email.trim(), otp, result.adminToken ?? result.admin_token);
                 setOtpValidated(true);
                 setErrorMsg(null);
             } else {
@@ -368,9 +370,17 @@ const Admin: React.FC = () => {
             .map((opt) => ({
                 id: opt.id.trim().toLowerCase(),
                 text: opt.text.trim(),
-                imageUrl: opt.imageUrl?.trim(),
+                imageUrl: opt.imageUrl?.trim() || undefined,
             }))
             .filter((opt) => opt.id && (opt.text || opt.imageUrl));
+
+        if (cleanedOptions.some((opt) => opt.imageUrl && !safeImageUrl(opt.imageUrl))) {
+            setErrorMsg('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
+            return;
+        }
+        for (const option of cleanedOptions) {
+            if (option.imageUrl) option.imageUrl = safeImageUrl(option.imageUrl) ?? undefined;
+        }
 
         if (cleanedOptions.length < 4) {
             setErrorMsg('Cadastre pelo menos quatro alternativas válidas (texto ou imagem em cada uma).');
@@ -420,7 +430,12 @@ const Admin: React.FC = () => {
 
         const imgUrl = questionEnunciadoImageUrl.trim();
         if (imgUrl) {
-            payload.enunciadoImageUrl = imgUrl;
+            const safeUrl = safeImageUrl(imgUrl);
+            if (!safeUrl) {
+                setErrorMsg('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
+                return;
+            }
+            payload.enunciadoImageUrl = safeUrl;
         }
 
         setIsSubmittingQuestion(true);
@@ -488,7 +503,7 @@ const Admin: React.FC = () => {
                             <ul className="text-sm md:text-base text-slate-600 leading-relaxed list-disc list-inside space-y-2">
                                 <li>Adicione novos domínios de e-mail corporativos à whitelist para permitir o acesso ao simulado.</li>
                                 <li>Cadastre novas perguntas para os simulados.</li>
-                                <li>Limpe os resultados de um usuário permitindo que ele refaça a prova.</li>
+                                <li>Consulte resultados no painel; a exclusão de resultados individuais não está disponível.</li>
                             </ul>
                         </div>
 
@@ -979,15 +994,14 @@ const Admin: React.FC = () => {
                                                                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
                                                                                 Questão 1
                                                                             </span>
-                                                                            <div
+                                                                            <SafeHtml
+                                                                                as="div"
                                                                                 className="text-lg font-bold text-[#1B3139] leading-snug break-words [&_pre]:whitespace-pre-wrap"
                                                                                 style={{
                                                                                     wordBreak: 'break-word',
                                                                                     overflowWrap: 'break-word',
                                                                                 }}
-                                                                                dangerouslySetInnerHTML={{
-                                                                                    __html: previewQuestion.enunciado,
-                                                                                }}
+                                                                                html={previewQuestion.enunciado}
                                                                             />
                                                                         </div>
                                                                         <div className="pt-2">
@@ -1036,15 +1050,14 @@ const Admin: React.FC = () => {
                                                                                             />
                                                                                         </svg>
                                                                                     </div>
-                                                                                    <div
+                                                                                    <SafeHtml
+                                                                                        as="div"
                                                                                         className="text-slate-200 text-sm leading-relaxed font-medium [&_a]:text-[#FF3621] [&_a]:underline break-words"
                                                                                         style={{
                                                                                             wordBreak: 'break-word',
                                                                                             overflowWrap: 'break-word',
                                                                                         }}
-                                                                                        dangerouslySetInnerHTML={{
-                                                                                            __html: previewQuestion.explanation,
-                                                                                        }}
+                                                                                        html={previewQuestion.explanation}
                                                                                     />
                                                                                 </div>
                                                                             </details>

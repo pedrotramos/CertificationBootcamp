@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { AppState, User, Question, ExamResult, Answers } from './types';
-import { dbService, ApiError } from './services/dbService';
+import { dbService, ApiError, loadReviewQuestions, userFacingApiErrorMessage } from './services/dbService';
 import { SIMULADO_QUESTION_COUNT } from './constants/simulado';
 // import { geminiService } from './services/geminiService';
 import Button from './components/Button';
@@ -14,7 +14,11 @@ import Admin from './components/Admin';
 import type { ExamClock, ExamStatusInfo } from './types';
 import ConfirmDialog from './components/ConfirmDialog';
 import AttemptsEvolution from './components/AttemptsEvolution';
+import SafeHtml from './components/SafeHtml';
+import SafeImage from './components/SafeImage';
 import { EXAM_TIMER_KEY, EXAM_BUTTON_LABEL, formatTimeUntil, hasPausedExam, resolveExamStatus, type ExamStatus } from './services/statusProva';
+import { prepareExamResultsView } from './services/examResultsView';
+import { canRetryEarlySubmission, earlySubmissionDeadline, earlySubmissionWaitMessage, secondsUntilEarlySubmissionDeadline } from './services/examSubmission';
 
 const PROHIBITED_DOMAINS = [
   'gmail.com',
@@ -149,6 +153,7 @@ const App: React.FC = () => {
   const [answers, setAnswers] = useState<Answers>({});
   const [finalResult, setFinalResult] = useState<ExamResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [earlySubmitWait, setEarlySubmitWait] = useState<{ deadline: number | null; remainingSeconds: number | null } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -169,6 +174,7 @@ const App: React.FC = () => {
   const [examsLoadFailed, setExamsLoadFailed] = useState(false);
   const [examsReloadKey, setExamsReloadKey] = useState(0);
   const [questionsLoadFailed, setQuestionsLoadFailed] = useState(false);
+  const [questionsLoadErrorMessage, setQuestionsLoadErrorMessage] = useState<string | null>(null);
   const [questionsReloadKey, setQuestionsReloadKey] = useState(0);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
@@ -178,6 +184,34 @@ const App: React.FC = () => {
   const examTimerRef = useRef<ExamTimer | null>(null);
   const finishExamRef = useRef<() => Promise<void>>(async () => undefined);
   const timeoutSubmitRef = useRef(false);
+
+  useEffect(() => {
+    if (!earlySubmitWait || earlySubmitWait.remainingSeconds === null) return;
+    if (location.pathname !== '/exam' || examTimer?.isPaused) {
+      if (earlySubmitWait.deadline !== null) {
+        setEarlySubmitWait((current) => current && current.deadline !== null
+          ? { deadline: null, remainingSeconds: secondsUntilEarlySubmissionDeadline(current.deadline) }
+          : current);
+      }
+      return;
+    }
+
+    if (earlySubmitWait.deadline === null) {
+      setEarlySubmitWait((current) => current && current.deadline === null && current.remainingSeconds !== null
+        ? { ...current, deadline: Date.now() + current.remainingSeconds * 1000 }
+        : current);
+      return;
+    }
+
+    const deadline = earlySubmitWait.deadline;
+    const interval = window.setInterval(() => {
+      setEarlySubmitWait((current) => current && current.deadline === deadline
+        ? { ...current, remainingSeconds: secondsUntilEarlySubmissionDeadline(deadline) }
+        : current);
+      if (secondsUntilEarlySubmissionDeadline(deadline) === 0) window.clearInterval(interval);
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [earlySubmitWait?.deadline, examTimer?.isPaused, location.pathname]);
 
   // Envia a prova quando o tempo acaba (localmente ou segundo o servidor), uma vez por vez
   const submitOnTimeout = () => {
@@ -290,6 +324,7 @@ const App: React.FC = () => {
           setSelectedExam(examToUse);
         }
         setQuestionsLoadFailed(false);
+        setQuestionsLoadErrorMessage(null);
         try {
           const q = await dbService.getQuestions(examToUse);
           setQuestions(q);
@@ -300,6 +335,7 @@ const App: React.FC = () => {
             return;
           }
           console.error('Error loading questions:', err);
+          setQuestionsLoadErrorMessage(userFacingApiErrorMessage(err, 'Não foi possível carregar as perguntas. Verifique sua conexão.'));
           setQuestionsLoadFailed(true);
         }
       }
@@ -587,16 +623,17 @@ const App: React.FC = () => {
   const openLatestResult = async (userId: string, exam: string) => {
     const results = await dbService.getUserResults(userId, exam);
     if (results.length === 0) return;
-    const reviewQuestions = await dbService.getAnsweredQuestions(userId, exam);
+    const review = await loadReviewQuestions(userId, exam);
     setHasResults(true);
-    setQuestions(orderByAnswers(reviewQuestions, results[0]));
-    setFinalResult(results[0]);
+    setQuestions(orderByAnswers(review.questions, results[0]));
+    setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
     navigate('/results');
   };
 
   // Questões revisadas na ordem em que foram respondidas naquela tentativa
   const orderByAnswers = (reviewQuestions: Question[], result: ExamResult): Question[] => {
-    const position = new Map(result.answers.map((answer, index) => [answer.questionId, index]));
+    const answers = Array.isArray(result.answers) ? result.answers : [];
+    const position = new Map(answers.map((answer, index) => [answer.questionId, index]));
     return [...reviewQuestions].sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
   };
 
@@ -607,9 +644,9 @@ const App: React.FC = () => {
     if (!resultId || resultId === finalResult?._id?.toString()) return;
     setLoadingAttemptId(resultId);
     try {
-      const reviewQuestions = await dbService.getAnsweredQuestions(user._id.toString(), result.exam, resultId);
-      setQuestions(orderByAnswers(reviewQuestions, result));
-      setFinalResult(result);
+      const review = await loadReviewQuestions(user._id.toString(), result.exam, resultId);
+      setQuestions(orderByAnswers(review.questions, result));
+      setFinalResult({ ...result, reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error('Error loading attempt review:', err);
@@ -626,6 +663,7 @@ const App: React.FC = () => {
     setExamTimer(null);
     examTimerRef.current = null;
     setAnswers({});
+    setEarlySubmitWait(null);
     setCurrentQuestionIndex(0);
     setQuestions([]);
     setFinalResult(null);
@@ -669,9 +707,9 @@ const App: React.FC = () => {
       }
       const results = await dbService.getUserResults(user._id.toString(), examToUse);
       if (results.length > 0) {
-        const questions = await dbService.getAnsweredQuestions(user._id.toString(), examToUse);
-        setQuestions(questions);
-        setFinalResult(results[0]);
+        const review = await loadReviewQuestions(user._id.toString(), examToUse);
+        setQuestions(review.questions);
+        setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
         navigate('/results');
       } else {
         navigate('/');
@@ -956,12 +994,20 @@ const App: React.FC = () => {
       );
 
       // Só agora o servidor libera o gabarito e as explicações para a revisão
-      const reviewQuestions = await dbService.getAnsweredQuestions(user._id?.toString() || '', examToUse);
-      const position = new Map(savedResult.answers.map((answer, index) => [answer.questionId, index]));
-      reviewQuestions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
-      setQuestions(reviewQuestions);
+      let review: Awaited<ReturnType<typeof loadReviewQuestions>> = { questions: [], reviewAvailable: false };
+      try {
+        review = await loadReviewQuestions(user._id?.toString() || '', examToUse);
+      } catch (reviewError) {
+        // O envio já foi salvo; uma falha ao carregar o gabarito não deve manter o aluno na prova.
+        console.error('Failed to load review after saved result:', reviewError);
+      }
+      const savedAnswers = Array.isArray(savedResult.answers) ? savedResult.answers : [];
+      const position = new Map(savedAnswers.map((answer, index) => [answer.questionId, index]));
+      review.questions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
+      setQuestions(review.questions);
 
-      setFinalResult(savedResult);
+      setFinalResult({ ...savedResult, reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
+      setEarlySubmitWait(null);
       setHasResults(true);
       clearExamProgress(); // Clear progress after exam is completed
       clearExamTimer(); // Clear timer after exam is completed
@@ -972,7 +1018,12 @@ const App: React.FC = () => {
       navigate('/results');
     } catch (err) {
       console.error('Error finishing exam:', err);
-      setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar a prova. Tente novamente.');
+      if (err instanceof ApiError && err.code === 'EXAM_TOO_EARLY') {
+        setEarlySubmitWait({ deadline: earlySubmissionDeadline(err.remainingSeconds), remainingSeconds: err.remainingSeconds ?? null });
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(userFacingApiErrorMessage(err, 'Não foi possível enviar a prova. Tente novamente.'));
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -992,7 +1043,7 @@ const App: React.FC = () => {
           <div className="max-w-md mx-auto py-16 px-4 text-center space-y-4" role={questionsLoadFailed ? 'alert' : 'status'}>
             {questionsLoadFailed ? (
               <>
-                <p className="text-sm font-bold text-red-700">Não foi possível carregar as perguntas. Verifique sua conexão.</p>
+                <p className="text-sm font-bold text-red-700">{questionsLoadErrorMessage || 'Não foi possível carregar as perguntas. Verifique sua conexão.'}</p>
                 <div className="flex items-center justify-center gap-3">
                   <Button onClick={() => setQuestionsReloadKey(k => k + 1)}>Tentar novamente</Button>
                   <Button variant="outline" onClick={() => navigate('/')}>Voltar</Button>
@@ -1019,9 +1070,23 @@ const App: React.FC = () => {
       const timePercentage = (remainingTime / EXAM_DURATION_MS) * 100;
       const isTimeWarning = remainingTime < 15 * 60 * 1000; // Less than 15 minutes
       const isTimeCritical = remainingTime < 5 * 60 * 1000; // Less than 5 minutes
+      const submitRetryBlocked = earlySubmitWait !== null && !canRetryEarlySubmission(earlySubmitWait.remainingSeconds);
 
       return (
         <div className="max-w-5xl mx-auto py-8 px-4 space-y-8 overflow-x-hidden">
+          {earlySubmitWait && (
+            <div role="status" className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 bg-amber-50 border border-amber-200 text-amber-900 rounded">
+              <p className="text-sm font-bold">{earlySubmissionWaitMessage(earlySubmitWait.remainingSeconds)}</p>
+              <Button
+                type="button"
+                onClick={() => finishExam()}
+                disabled={isSubmitting || !canRetryEarlySubmission(earlySubmitWait.remainingSeconds)}
+                isLoading={isSubmitting}
+              >
+                Reenviar prova
+              </Button>
+            </div>
+          )}
           <div className="sticky top-[72px] bg-slate-50 py-4 z-10 border-b border-slate-200">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-black text-[#1B3139] uppercase tracking-[0.2em]">
@@ -1085,7 +1150,7 @@ const App: React.FC = () => {
                   Pular
                 </Button>
               )}
-              <Button onClick={handleNext} disabled={isTimeExpired} isLoading={isSubmitting}>
+              <Button onClick={handleNext} disabled={isTimeExpired || isSubmitting || (currentQuestionIndex === questions.length - 1 && submitRetryBlocked)} isLoading={isSubmitting}>
                 {currentQuestionIndex === questions.length - 1 ? 'Finalizar Simulado' : 'Próxima Questão'}
               </Button>
             </div>
@@ -1149,7 +1214,9 @@ const App: React.FC = () => {
         navigate('/');
         return null;
       }
-      const percentage = Math.round((finalResult.score / finalResult.totalQuestions) * 100);
+      const resultsView = prepareExamResultsView(finalResult, questions);
+      const resultAnswers = Array.isArray(finalResult.answers) ? finalResult.answers : [];
+      const percentage = resultsView.percentage;
       const passed = percentage >= 70;
 
       return (
@@ -1179,7 +1246,7 @@ const App: React.FC = () => {
               {/* Donut Chart and Category Charts Side by Side */}
               {(() => {
                 // Group answers by category and calculate stats
-                const categoryStats = finalResult.answers.reduce((acc, answer) => {
+                const categoryStats = resultAnswers.reduce((acc, answer) => {
                   const category = answer.category || 'Sem Categoria';
                   if (!acc[category]) {
                     acc[category] = { correct: 0, total: 0 };
@@ -1289,25 +1356,35 @@ const App: React.FC = () => {
 
           <div className="space-y-6">
             <h3 className="text-xl font-black text-[#1B3139] uppercase tracking-widest border-l-4 border-[#FF3621] pl-4">Revisão do Simulado</h3>
-            {finalResult.answers.map((answer, index) => {
-              const question = questions.find(q => q._id === answer.questionId)!;
+            {resultsView.unavailableMessage ? (
+              <p role="status" className="p-4 bg-slate-50 border border-slate-200 text-slate-700 text-sm font-bold rounded">
+                {resultsView.unavailableMessage}
+              </p>
+            ) : resultsView.items.map(({ answer, question, index }) => {
+              const selectedOption = question.options.find((option) => option.id === answer.selectedOptionId);
+              const correctOption = question.options.find((option) => option.id === question.correctOptionId);
               return (
                 <Card key={answer.questionId} className={`p-8 border-l-4 ${answer.isCorrect ? 'border-l-green-500' : 'border-l-[#FF3621]'} shadow-sm`}>
                   <div className="flex flex-col gap-6">
                     <div className="space-y-2">
                       <span className="text-xs font-black text-slate-400 uppercase tracking-widest">Questão {index + 1}</span>
-                      <p className="text-lg font-bold text-[#1B3139] leading-snug" dangerouslySetInnerHTML={{ __html: question.enunciado }} />
+                      <SafeHtml as="p" className="text-lg font-bold text-[#1B3139] leading-snug" html={question.enunciado} />
+                      {(question.enunciadoImageUrl || question.enunciadoImageOmitted) && (
+                        <SafeImage src={question.enunciadoImageUrl} alt="Imagem do enunciado" showFallback omitted={question.enunciadoImageOmitted} />
+                      )}
                     </div>
 
                     {answer.isCorrect && (
                       <div className="grid grid-cols-1 md:grid-cols-1 gap-4">
                         <div className="p-4 bg-slate-50 border border-slate-100 rounded-sm">
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
-                          <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text || 'Nenhuma'}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                          <span className="font-bold text-slate-700">{selectedOption?.text || 'Nenhuma'}</span>
+                          {(selectedOption?.imageUrl || selectedOption?.imageOmitted) && (
+                            <SafeImage
+                              src={selectedOption?.imageUrl}
+                              alt={selectedOption?.text || ''}
+                              showFallback
+                              omitted={selectedOption?.imageOmitted}
                             />
                           )}
                         </div>
@@ -1317,21 +1394,25 @@ const App: React.FC = () => {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="p-4 bg-slate-50 border border-slate-100 rounded-sm">
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
-                          <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                          <span className="font-bold text-slate-700">{selectedOption?.text}</span>
+                          {(selectedOption?.imageUrl || selectedOption?.imageOmitted) && (
+                            <SafeImage
+                              src={selectedOption?.imageUrl}
+                              alt={selectedOption?.text || ''}
+                              showFallback
+                              omitted={selectedOption?.imageOmitted}
                             />
                           )}
                         </div>
                         <div className="p-4 bg-green-50 border border-green-100 rounded-sm">
                           <span className="block text-xs font-black text-green-600 uppercase tracking-widest mb-2">Gabarito Oficial</span>
-                          <span className="font-black text-green-800">{question.options.find(o => o.id === question.correctOptionId)?.text}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                          <span className="font-black text-green-800">{correctOption?.text}</span>
+                          {(correctOption?.imageUrl || correctOption?.imageOmitted) && (
+                            <SafeImage
+                              src={correctOption?.imageUrl}
+                              alt={correctOption?.text || ''}
+                              showFallback
+                              omitted={correctOption?.imageOmitted}
                             />
                           )}
                         </div>
@@ -1367,7 +1448,7 @@ const App: React.FC = () => {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
                             </svg>
                           </div>
-                          <p className="text-slate-200 text-sm leading-relaxed font-medium" dangerouslySetInnerHTML={{ __html: question.explanation }}></p>
+                          <SafeHtml as="p" className="text-slate-200 text-sm leading-relaxed font-medium" html={question.explanation} />
                         </div>
                       </details>
                     </div>

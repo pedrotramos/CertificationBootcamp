@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "_id": "000000000000000000000010",
+      "exam": "P",
+      "category": "C",
+      "enunciado": "Q000",
+      "correctOptionId": "a",
+      "explanation": "E",
+      "options": [
+        { "id": "a", "text": "A" },
+        { "id": "b", "text": "B" }
+      ]
+    }
+  ],
+  "total": 12,
+  "page": 1,
+  "pageSize": 12,
+  "offset": 0,
+  "returned": 1,
+  "truncated": true,
+  "nextOffset": 1,
+  "hasMore": true
+}
