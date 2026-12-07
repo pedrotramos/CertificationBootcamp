@@ -325,13 +325,16 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         setModalError(null);
         const originalQuestion = list.find((question) => qid(question) === editingId);
         const cleaned = editOptions
-            .map((o) => ({
-                id: o.id.trim().toLowerCase(),
-                text: o.text.trim(),
+            .map((o) => {
                 // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
-                imageUrl: resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved),
-                imageOmitted: imageInput || o.imageRemoved ? false : o.imageOmitted,
-            }))
+                const imageUrl = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved);
+                return {
+                    id: o.id.trim().toLowerCase(),
+                    text: o.text.trim(),
+                    imageUrl,
+                    imageOmitted: imageUrl || o.imageRemoved ? false : o.imageOmitted,
+                };
+            })
             .filter((o) => o.id && (o.text || o.imageUrl));
         if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
             setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
