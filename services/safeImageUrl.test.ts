@@ -17,6 +17,16 @@ describe('safeImageUrl', () => {
     expect(safeImageUrl(value)).toBe(value);
   });
 
+  it('allows a data image of exactly 1 MB decoded', () => {
+    const value = `data:image/png;base64,${'A'.repeat(1_333_334)}==`;
+    expect(safeImageUrl(value)).toBeTruthy();
+  });
+
+  it('rejects a data image above 1 MB decoded', () => {
+    const value = `data:image/png;base64,${'A'.repeat(1_333_336)}`;
+    expect(safeImageUrl(value)).toBeNull();
+  });
+
   it.each([
     'javascript:alert(1)',
     'http://databricks.com/question.png',
@@ -34,7 +44,6 @@ describe('safeImageUrl', () => {
     'data:image/png;base64,aGVsbG8?',
     'data:image/png;base64,aGVsbG8===',
     'data:image/png;base64,AB==',
-    `data:image/png;base64,${'A'.repeat(1_500_000)}`,
   ])('rejects untrusted image URL %s', (url) => {
     expect(safeImageUrl(url)).toBeNull();
   });

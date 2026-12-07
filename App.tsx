@@ -1358,24 +1358,30 @@ const App: React.FC = () => {
                 {resultsView.unavailableMessage}
               </p>
             ) : resultsView.items.map(({ answer, question, index }) => {
+              const selectedOption = question.options.find((option) => option.id === answer.selectedOptionId);
+              const correctOption = question.options.find((option) => option.id === question.correctOptionId);
               return (
                 <Card key={answer.questionId} className={`p-8 border-l-4 ${answer.isCorrect ? 'border-l-green-500' : 'border-l-[#FF3621]'} shadow-sm`}>
                   <div className="flex flex-col gap-6">
                     <div className="space-y-2">
                       <span className="text-xs font-black text-slate-400 uppercase tracking-widest">Questão {index + 1}</span>
                       <SafeHtml as="p" className="text-lg font-bold text-[#1B3139] leading-snug" html={question.enunciado} />
+                      {(question.enunciadoImageUrl || question.enunciadoImageOmitted) && (
+                        <SafeImage src={question.enunciadoImageUrl} alt="Imagem do enunciado" showFallback omitted={question.enunciadoImageOmitted} />
+                      )}
                     </div>
 
                     {answer.isCorrect && (
                       <div className="grid grid-cols-1 md:grid-cols-1 gap-4">
                         <div className="p-4 bg-slate-50 border border-slate-100 rounded-sm">
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
-                          <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text || 'Nenhuma'}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
+                          <span className="font-bold text-slate-700">{selectedOption?.text || 'Nenhuma'}</span>
+                          {(selectedOption?.imageUrl || selectedOption?.imageOmitted) && (
                             <SafeImage
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text || ''}
+                              src={selectedOption?.imageUrl}
+                              alt={selectedOption?.text || ''}
                               showFallback
+                              omitted={selectedOption?.imageOmitted}
                             />
                           )}
                         </div>
@@ -1385,23 +1391,25 @@ const App: React.FC = () => {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="p-4 bg-slate-50 border border-slate-100 rounded-sm">
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
-                          <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
+                          <span className="font-bold text-slate-700">{selectedOption?.text}</span>
+                          {(selectedOption?.imageUrl || selectedOption?.imageOmitted) && (
                             <SafeImage
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text || ''}
+                              src={selectedOption?.imageUrl}
+                              alt={selectedOption?.text || ''}
                               showFallback
+                              omitted={selectedOption?.imageOmitted}
                             />
                           )}
                         </div>
                         <div className="p-4 bg-green-50 border border-green-100 rounded-sm">
                           <span className="block text-xs font-black text-green-600 uppercase tracking-widest mb-2">Gabarito Oficial</span>
-                          <span className="font-black text-green-800">{question.options.find(o => o.id === question.correctOptionId)?.text}</span>
-                          {question.options.find(o => o.id === question.correctOptionId)?.imageUrl && (
+                          <span className="font-black text-green-800">{correctOption?.text}</span>
+                          {(correctOption?.imageUrl || correctOption?.imageOmitted) && (
                             <SafeImage
-                              src={question.options.find(o => o.id === question.correctOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === question.correctOptionId)?.text || ''}
+                              src={correctOption?.imageUrl}
+                              alt={correctOption?.text || ''}
                               showFallback
+                              omitted={correctOption?.imageOmitted}
                             />
                           )}
                         </div>

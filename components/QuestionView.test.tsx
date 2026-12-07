@@ -35,4 +35,17 @@ describe('QuestionView acessível', () => {
     expect(onSelect).toHaveBeenNthCalledWith(1, 'a');
     expect(onSelect).toHaveBeenNthCalledWith(2, 'b');
   });
+
+  it('mostra o fallback para imagens omitidas do enunciado e das opções sem URL', () => {
+    const omittedQuestion = {
+      ...question,
+      enunciadoImageOmitted: true,
+      options: [
+        { id: 'a', text: 'Primeira', imageOmitted: true },
+        { id: 'b', text: 'Segunda' },
+      ],
+    } as Question;
+    render(<QuestionView question={omittedQuestion} onSelectOption={() => {}} />);
+    expect(screen.getAllByText('Imagem indisponível')).toHaveLength(2);
+  });
 });

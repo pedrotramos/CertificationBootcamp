@@ -28,13 +28,14 @@ const QuestionView: React.FC<QuestionViewProps> = ({
           style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
           html={question.enunciado}
         />
-        {question.enunciadoImageUrl && (
+        {(question.enunciadoImageUrl || question.enunciadoImageOmitted) && (
           <div className="bg-white p-2 border border-slate-200 rounded overflow-hidden">
             <SafeImage
               src={question.enunciadoImageUrl}
               alt="Contexto Técnico"
               className="w-full h-auto max-w-full rounded shadow-sm grayscale-0 hover:grayscale-0 transition-all object-contain"
               showFallback
+              omitted={question.enunciadoImageOmitted}
             />
           </div>
         )}
@@ -75,13 +76,14 @@ const QuestionView: React.FC<QuestionViewProps> = ({
                 style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
                 html={option.text || ''}
               />
-              {option.imageUrl && (
+              {(option.imageUrl || option.imageOmitted) && (
                 <div className="bg-white p-1 rounded border border-slate-100 overflow-hidden flex-shrink-0 w-full sm:w-auto">
                   <SafeImage
                     src={option.imageUrl}
                     alt={option.text}
                     className="max-w-full h-auto object-contain"
                     showFallback
+                    omitted={option.imageOmitted}
                   />
                 </div>
               )}

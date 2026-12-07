@@ -63,4 +63,16 @@ describe('prepareExamResultsView', () => {
     const view = prepareExamResultsView(result({ reviewAvailable: false, reason: 'NO_RESULT' }), []);
     expect(view.unavailableMessage).toBe('Revisão indisponível: nenhum resultado foi encontrado para esta tentativa.');
   });
+
+  it('preserves omitted image flags for the results renderer when image URLs are absent', () => {
+    const omittedQuestion = question('q-omitted');
+    omittedQuestion.enunciadoImageOmitted = true;
+    omittedQuestion.options = [{ id: 'a', text: 'Option', imageOmitted: true }];
+    const view = prepareExamResultsView(result({
+      answers: [{ questionId: 'q-omitted', selectedOptionId: 'a', isCorrect: false, category: 'A' }],
+    }), [omittedQuestion]);
+
+    expect(view.items[0].question.enunciadoImageOmitted).toBe(true);
+    expect(view.items[0].question.options[0].imageOmitted).toBe(true);
+  });
 });

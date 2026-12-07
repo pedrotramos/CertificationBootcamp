@@ -5,7 +5,7 @@ import Button from './Button';
 import QuestionView from './QuestionView';
 import SafeHtml from './SafeHtml';
 import { safeImageUrl } from '../services/safeImageUrl';
-import { resolveEditedImageInput } from '../services/imageEdit';
+import { hasUnreplacedOmittedImages, resolveEditedImageInput } from '../services/imageEdit';
 
 function optionIdForIndex(index: number): string {
     if (index >= 0 && index < 26) {
@@ -14,9 +14,15 @@ function optionIdForIndex(index: number): string {
     return `x${index}`;
 }
 
-function withSequentialOptionIds(
-    rows: { id: string; text: string; imageUrl?: string }[]
-): { id: string; text: string; imageUrl?: string }[] {
+interface EditableOptionRow {
+    id: string;
+    text: string;
+    imageUrl?: string;
+    originalImageUrl?: string;
+    imageOmitted?: boolean;
+}
+
+function withSequentialOptionIds(rows: EditableOptionRow[]): EditableOptionRow[] {
     return rows.map((opt, i) => ({ ...opt, id: optionIdForIndex(i) }));
 }
 
@@ -78,7 +84,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [editExam, setEditExam] = useState('');
     const [editEnunciado, setEditEnunciado] = useState('');
     const [editEnunciadoImageUrl, setEditEnunciadoImageUrl] = useState('');
-    const [editOptions, setEditOptions] = useState<{ id: string; text: string; imageUrl?: string }[]>([]);
+    const [editOptions, setEditOptions] = useState<EditableOptionRow[]>([]);
     const [editCorrectId, setEditCorrectId] = useState('');
     const [editExplanation, setEditExplanation] = useState('');
     const [previewPick, setPreviewPick] = useState<string | undefined>();
@@ -185,6 +191,8 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             id: o.id,
             text: o.text || '',
             imageUrl: o.imageUrl || '',
+            originalImageUrl: o.imageUrl,
+            imageOmitted: o.imageOmitted,
         }));
         const padded =
             raw.length >= 4
@@ -216,17 +224,17 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const previewQuestion: Question | null = useMemo(() => {
         if (!modalOpen || !editingId) return null;
         const originalQuestion = list.find((question) => qid(question) === editingId);
-        const originalOptionImages = new Map<string, string | undefined>((originalQuestion?.options || []).map((option) => [option.id.trim().toLowerCase(), option.imageUrl] as const));
         const cleaned = editOptions
             .map((o) => {
-                const imageInput = resolveEditedImageInput(o.imageUrl || '', originalOptionImages.get(o.id.trim().toLowerCase()));
+                const imageInput = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl);
                 return {
                     id: o.id.trim().toLowerCase(),
                     text: o.text.trim(),
                     imageUrl: imageInput ? safeImageUrl(imageInput) ?? undefined : undefined,
+                    imageOmitted: imageInput ? false : o.imageOmitted,
                 };
             })
-            .filter((o) => o.id && (o.text || o.imageUrl));
+            .filter((o) => o.id && (o.text || o.imageUrl || o.imageOmitted));
         const opts =
             cleaned.length > 0
                 ? cleaned
@@ -240,10 +248,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         const cat = editCategory.trim() || 'Categoria';
         const cid = editCorrectId.trim().toLowerCase();
         const fb = opts[0]?.id ?? 'a';
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl);
         return {
             category: cat,
             enunciado,
-            enunciadoImageUrl: resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl),
+            enunciadoImageUrl: enunciadoImageInput,
+            enunciadoImageOmitted: enunciadoImageInput ? false : originalQuestion?.enunciadoImageOmitted,
             options: opts,
             correctOptionId: cid && opts.some((o) => o.id === cid) ? cid : fb,
             explanation: editExplanation.trim() || '<p class="text-slate-400 italic">Sem explicação</p>',
@@ -287,17 +297,16 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         if (!editingId || !otpValidated) return;
         setModalError(null);
         const originalQuestion = list.find((question) => qid(question) === editingId);
-        const originalOptionImages = new Map<string, string | undefined>((originalQuestion?.options || []).map((option) => [option.id.trim().toLowerCase(), option.imageUrl] as const));
         const cleaned = editOptions
             .map((o) => ({
                 id: o.id.trim().toLowerCase(),
                 text: o.text.trim(),
                 // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
-                imageUrl: resolveEditedImageInput(o.imageUrl || '', originalOptionImages.get(o.id.trim().toLowerCase())),
+                imageUrl: resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl),
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
         if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
-            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
             return;
         }
         for (const option of cleaned) {
@@ -317,6 +326,14 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             return;
         }
         const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl) || '';
+        if (originalQuestion && hasUnreplacedOmittedImages(
+            originalQuestion.enunciadoImageOmitted,
+            editEnunciadoImageUrl,
+            editOptions,
+        )) {
+            setModalError('Substitua as imagens marcadas como indisponíveis antes de salvar para não removê-las do cadastro.');
+            return;
+        }
         const payload: Omit<Question, '_id'> = {
             exam: editExam.trim(),
             category: editCategory.trim(),
@@ -329,7 +346,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 : undefined,
         };
         if (enunciadoImageInput && !payload.enunciadoImageUrl) {
-            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1 MB decodificado).');
             return;
         }
 

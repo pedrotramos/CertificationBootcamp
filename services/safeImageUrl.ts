@@ -6,7 +6,8 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'raw.githubusercontent.com',
 ]);
 const RAW_GITHUB_IMAGE_PREFIX = ['pedrotramos', 'mock-test-images'];
-const MAX_DATA_IMAGE_URL_CHARS = 1_500_000;
+const MAX_DATA_IMAGE_BYTES = 1_000_000;
+const MAX_DATA_IMAGE_URL_CHARS = 1_400_000;
 const BASE64_PAYLOAD = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -20,7 +21,11 @@ function isValidBase64(payload: string): boolean {
 function isSafeDataImage(candidate: string): boolean {
   if (candidate.length > MAX_DATA_IMAGE_URL_CHARS) return false;
   const match = candidate.match(/^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/);
-  return Boolean(match && isValidBase64(match[2]));
+  if (!match || !isValidBase64(match[2])) return false;
+  const payload = match[2];
+  const paddingBytes = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  const decodedBytes = (payload.length / 4) * 3 - paddingBytes;
+  return decodedBytes <= MAX_DATA_IMAGE_BYTES;
 }
 
 function isInsideApprovedRawGithubRepo(candidate: string): boolean {
@@ -48,7 +53,7 @@ function isInsideApprovedRawGithubRepo(candidate: string): boolean {
     && segments.length > RAW_GITHUB_IMAGE_PREFIX.length;
 }
 
-/** Accepts same-origin URLs and HTTPS images from explicitly approved Databricks hosts. */
+/** Accepts same-origin URLs, approved HTTPS hosts, and bounded raster data URLs for image fields. */
 export function safeImageUrl(value?: string | null): string | null {
   const candidate = value?.trim();
   if (!candidate || candidate.startsWith('//')) return null;

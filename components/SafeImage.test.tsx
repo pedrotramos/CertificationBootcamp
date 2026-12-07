@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
 import SafeImage from './SafeImage';
+
+afterEach(cleanup);
 
 describe('SafeImage fallback', () => {
   it('shows an unavailable message for a rejected image URL', () => {
     render(<SafeImage src="https://tracker.example/pixel.png" alt="imagem da questão" showFallback />);
     expect(screen.getByText(/Imagem indisponível/)).toBeTruthy();
+  });
+
+  it('shows the backend omission fallback without requiring a URL', () => {
+    render(<SafeImage src={undefined} alt="imagem omitida" omitted />);
+    expect(screen.getByText('Imagem indisponível')).toBeTruthy();
   });
 
   it('renders an approved raw.githubusercontent.com image', () => {

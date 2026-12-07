@@ -12,12 +12,16 @@ export interface Option {
   id: string;
   text?: string;
   imageUrl?: string;
+  /** Backend true quando a imagem foi omitida da resposta (ex.: inválida ou acima do orçamento). */
+  imageOmitted?: boolean;
 }
 
 export interface Question {
   _id?: ObjectId;
   enunciado: string;
   enunciadoImageUrl?: string;
+  /** Backend true quando a imagem do enunciado foi omitida da resposta. */
+  enunciadoImageOmitted?: boolean;
   options: Option[];
   // Ausentes nas questões da prova: o servidor só envia gabarito e explicação depois que a prova é entregue
   correctOptionId?: string;
