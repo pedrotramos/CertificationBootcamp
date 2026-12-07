@@ -22,13 +22,14 @@ describe('SafeHtml', () => {
     expect(container.querySelector('[onerror], [onload], [onclick], [srcdoc], [xlink\\:href]')).toBeNull();
   });
 
-  it('preserva HTML de formatação permitido e remove atributos não autorizados', () => {
+  it('preserva HTML permitido e define atributos seguros em links com href', () => {
     const html = sanitizeHtml('<p class="injetada" style="color:red"><strong>válido</strong> <a href="https://docs.databricks.com" target="_blank">docs</a></p>');
     const { container } = render(<SafeHtml html={html} as="h2" className="heading" />);
     expect(container.querySelector('h2.heading strong')?.textContent).toBe('válido');
     expect(container.querySelector('a')?.getAttribute('href')).toBe('https://docs.databricks.com');
     expect(container.querySelector('p')?.hasAttribute('style')).toBe(false);
-    expect(container.querySelector('a')?.hasAttribute('target')).toBe(false);
+    expect(container.querySelector('a')?.getAttribute('target')).toBe('_blank');
+    expect(container.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
   it('mantém o único dangerouslySetInnerHTML centralizado neste helper', () => {

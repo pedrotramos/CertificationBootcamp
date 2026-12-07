@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasUnboundedHttpsConnectSource } from './buildSecurityChecks.mjs';
 
 const root = new URL('../dist/', import.meta.url).pathname;
 const files = [];
@@ -21,6 +22,7 @@ if (/<script\b[^>]*\bsrc=["']https?:\/\//i.test(html)) problems.push('external s
 if (/<script\b[^>]*type=["']importmap["']/i.test(html)) problems.push('import map');
 if (/cdn\.tailwindcss\.com|esm\.sh/i.test(output)) problems.push('runtime CDN reference');
 if (!/Content-Security-Policy/i.test(html)) problems.push('missing Content-Security-Policy meta');
+if (hasUnboundedHttpsConnectSource(html)) problems.push('unbounded HTTPS connect-src');
 if (output.includes('GEMINI')) problems.push('GEMINI build-time secret placeholder');
 
 if (problems.length > 0) {
@@ -28,4 +30,4 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log('Built assets contain local scripts, no import map/CDN, CSP meta, and no GEMINI string.');
+console.log('Built assets contain local scripts, no import map/CDN, scoped CSP, and no GEMINI string.');

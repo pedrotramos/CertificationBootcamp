@@ -3,6 +3,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'www.databricks.com',
   'docs.databricks.com',
   'images.databricks.com',
+  'raw.githubusercontent.com',
 ]);
 
 /** Accepts same-origin URLs and HTTPS images from explicitly approved Databricks hosts. */

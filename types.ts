@@ -45,6 +45,11 @@ export interface ExamResult {
   exam: string;
   /** true quando o servidor encerrou a tentativa por tempo esgotado (as respostas não foram aproveitadas) */
   expired?: boolean;
+  /** false quando o backend não libera o gabarito/revisão desta tentativa. */
+  reviewAvailable?: boolean;
+  /** Motivo opcional retornado pelo backend (ex.: lowEffort ou expired). */
+  reason?: string;
+  reviewReason?: string;
   /** número da tentativa do usuário nesta prova (1, 2, …) */
   attempt?: number;
   answers: {

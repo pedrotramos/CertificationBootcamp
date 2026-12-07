@@ -6,9 +6,11 @@ O token de aluno agora fica em `sessionStorage`: ele continua disponível após 
 
 ## CSP no GitHub Pages
 
-O GitHub Pages não permite configurar headers HTTP arbitrários. A aplicação envia CSP por `<meta http-equiv>` e restringe scripts a `'self'`; o build reduz `connect-src` à origem HTTPS de `VITE_API_URL` quando configurada. Sem uma URL válida de API, o build mantém `https:` para permitir que o app continue conectando ao backend configurado fora do build.
+O GitHub Pages não permite configurar headers HTTP arbitrários. A aplicação envia CSP por `<meta http-equiv>` e restringe scripts a `'self'`; o build reduz `connect-src` à origem HTTPS de `VITE_API_URL` quando configurada. O build falha se essa origem não puder ser restringida.
 
 Uma CSP por meta não pode aplicar `frame-ancestors` nem HSTS. Essas políticas exigem headers de um proxy/CDN ou hospedagem que permita configurá-los. `style-src 'unsafe-inline'` permanece habilitado porque o app e os gráficos usam estilos inline.
+
+Antes da promoção, foi feita uma leitura somente leitura dos campos de imagem em 180 questões: o único host distinto encontrado foi `raw.githubusercontent.com`. Esse host foi adicionado à allowlist e ao `img-src`; nenhum URL completo foi registrado.
 
 ## Ordem de deploy
 

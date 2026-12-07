@@ -9,6 +9,7 @@ describe('safeImageUrl', () => {
     expect(safeImageUrl('/assets/question.png')).toBe(new URL('/assets/question.png', window.location.origin).href);
     expect(safeImageUrl('https://docs.databricks.com/images/question.png')).toBe('https://docs.databricks.com/images/question.png');
     expect(safeImageUrl('https://images.databricks.com/question.png')).toBe('https://images.databricks.com/question.png');
+    expect(safeImageUrl('https://raw.githubusercontent.com/pedrotramos/question-images/main/image.png')).toBe('https://raw.githubusercontent.com/pedrotramos/question-images/main/image.png');
   });
 
   it.each([

@@ -165,7 +165,13 @@ function adminHeaders(): Record<string, string> {
 
 /** Erro de uma chamada à API: mantém o status HTTP e o código do backend (ex.: FORBIDDEN, RATE_LIMITED). */
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number, public readonly code?: string, public readonly availableAt?: string) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly availableAt?: string,
+    public readonly remainingSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -184,6 +190,24 @@ function errorCodeFromBody(body: unknown): string | undefined {
   if (body !== null && typeof body === 'object' && 'error' in body) {
     const code = (body as { error?: { code?: unknown } }).error?.code;
     return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+}
+
+function remainingSecondsFromBody(body: unknown): number | undefined {
+  if (body === null || typeof body !== 'object' || !('error' in body)) return undefined;
+  const error = (body as { error?: Record<string, unknown> }).error;
+  if (!error || typeof error !== 'object') return undefined;
+
+  for (const key of ['remainingSeconds', 'remainingActiveSeconds', 'retryAfterSeconds']) {
+    const value = error[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.ceil(value));
+  }
+
+  const minimum = error.minActiveSeconds;
+  const active = error.activeSeconds;
+  if (typeof minimum === 'number' && Number.isFinite(minimum) && typeof active === 'number' && Number.isFinite(active)) {
+    return Math.max(0, Math.ceil(minimum - active));
   }
   return undefined;
 }
@@ -224,7 +248,13 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
     if (code === 'SESSION_INVALID') {
       clearSessionToken();
     }
-    throw new ApiError(errorMessageFromBody(body, `Request failed (${response.status})`), response.status, code, availableAtFromBody(body));
+    throw new ApiError(
+      errorMessageFromBody(body, `Request failed (${response.status})`),
+      response.status,
+      code,
+      availableAtFromBody(body),
+      remainingSecondsFromBody(body),
+    );
   }
 
   return unwrapApiBody<T>(body);

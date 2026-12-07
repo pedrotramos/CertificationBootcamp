@@ -185,6 +185,18 @@ The admin page (`/admin`) provides functionality to manage email domain whitelis
 
 ## Development
 
+`VITE_API_URL` can be set inline when running Vite locally, so a `.env` file is not needed:
+
+```bash
+VITE_API_URL=http://localhost:3001/api npm run dev
+```
+
+For a production build, set it to the HTTPS base URL of the backend API. The build uses its origin in the CSP `connect-src` directive and fails if no specific API origin is configured:
+
+```bash
+VITE_API_URL=https://your-api.example.com/api npm run build
+```
+
 ### Project Structure
 
 ```

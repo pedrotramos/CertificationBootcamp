@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import type { ExamResult, Question } from '../types';
+import { prepareExamResultsView } from './examResultsView';
+
+function result(overrides: Partial<ExamResult> = {}): ExamResult {
+  return {
+    userId: 'user-1',
+    timestamp: new Date('2026-12-07T12:00:00Z'),
+    score: 6,
+    totalQuestions: 10,
+    exam: 'Exam',
+    answers: [],
+    ...overrides,
+  };
+}
+
+function question(id: string): Question {
+  return {
+    _id: { toString: () => id } as Question['_id'],
+    enunciado: '<p>Question text</p>',
+    options: [],
+    category: 'Category',
+    exam: 'Exam',
+  };
+}
+
+describe('prepareExamResultsView', () => {
+  it('preserves the score and reports an unavailable low-effort review with no answers', () => {
+    const view = prepareExamResultsView(result({ reviewAvailable: false, reason: 'lowEffort' }), []);
+    expect(view.percentage).toBe(60);
+    expect(view.items).toEqual([]);
+    expect(view.unavailableMessage).toContain('Revisão indisponível');
+  });
+
+  it('shows a generic unavailable message when the review endpoint returns an empty list', () => {
+    const view = prepareExamResultsView(result(), []);
+    expect(view.percentage).toBe(60);
+    expect(view.unavailableMessage).toBe('Revisão indisponível.');
+  });
+
+  it('filters answers with no matching question and never includes an undefined question', () => {
+    const view = prepareExamResultsView(result({
+      answers: [
+        { questionId: 'missing', selectedOptionId: 'a', isCorrect: false, category: 'A' },
+        { questionId: 'present', selectedOptionId: 'b', isCorrect: true, category: 'B' },
+      ],
+    }), [question('present')]);
+    expect(view.unavailableMessage).toBeNull();
+    expect(view.items).toHaveLength(1);
+    expect(view.items[0].question.enunciado).toBe('<p>Question text</p>');
+  });
+
+  it('reports expired reviews without trying to render cached questions', () => {
+    const view = prepareExamResultsView(result({
+      expired: true,
+      answers: [{ questionId: 'present', selectedOptionId: '', isCorrect: false, category: 'A' }],
+    }), [question('present')]);
+    expect(view.unavailableMessage).toContain('Revisão indisponível');
+    expect(view.items).toEqual([]);
+  });
+});

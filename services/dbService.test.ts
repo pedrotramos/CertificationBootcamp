@@ -25,6 +25,19 @@ describe('dbService – erros da API', () => {
     expect(erro).toMatchObject({ status: 429, code: 'RATE_LIMITED', message: 'Too many requests. Try again later.' });
   });
 
+  it('extrai o tempo mínimo restante de EXAM_TOO_EARLY', async () => {
+    responder(409, { error: { code: 'EXAM_TOO_EARLY', message: 'Too early', minActiveSeconds: 540, activeSeconds: 479 } });
+    const erro = await dbService.saveResult({ userId: 'u1', exam: 'Exam', answers: [] }).catch(e => e);
+    expect(erro).toBeInstanceOf(ApiError);
+    expect(erro).toMatchObject({ status: 409, code: 'EXAM_TOO_EARLY', remainingSeconds: 61 });
+  });
+
+  it('aceita remainingSeconds direto quando o backend o fornece', async () => {
+    responder(409, { error: { code: 'EXAM_TOO_EARLY', message: 'Too early', remainingSeconds: 12 } });
+    const erro = await dbService.saveResult({ userId: 'u1', exam: 'Exam', answers: [] }).catch(e => e);
+    expect(erro.remainingSeconds).toBe(12);
+  });
+
   it('domínio não liberado chega como FORBIDDEN', async () => {
     responder(403, { error: { code: 'FORBIDDEN', message: 'Email domain is not allowed' } });
     const erro = await dbService.generateOTP('a@uberip.com').catch(e => e);

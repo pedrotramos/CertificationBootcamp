@@ -17,6 +17,8 @@ import AttemptsEvolution from './components/AttemptsEvolution';
 import SafeHtml from './components/SafeHtml';
 import SafeImage from './components/SafeImage';
 import { EXAM_TIMER_KEY, EXAM_BUTTON_LABEL, formatTimeUntil, hasPausedExam, resolveExamStatus, type ExamStatus } from './services/statusProva';
+import { prepareExamResultsView } from './services/examResultsView';
+import { canRetryEarlySubmission, earlySubmissionWaitMessage } from './services/examSubmission';
 
 const PROHIBITED_DOMAINS = [
   'gmail.com',
@@ -151,6 +153,7 @@ const App: React.FC = () => {
   const [answers, setAnswers] = useState<Answers>({});
   const [finalResult, setFinalResult] = useState<ExamResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [earlySubmitWait, setEarlySubmitWait] = useState<{ remainingSeconds: number | null } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -180,6 +183,18 @@ const App: React.FC = () => {
   const examTimerRef = useRef<ExamTimer | null>(null);
   const finishExamRef = useRef<() => Promise<void>>(async () => undefined);
   const timeoutSubmitRef = useRef(false);
+
+  useEffect(() => {
+    const remainingSeconds = earlySubmitWait?.remainingSeconds;
+    if (remainingSeconds == null || remainingSeconds <= 0 || location.pathname !== '/exam' || examTimer?.isPaused) return;
+
+    const interval = window.setInterval(() => {
+      setEarlySubmitWait((current) => current && current.remainingSeconds !== null
+        ? { remainingSeconds: Math.max(0, current.remainingSeconds - 1) }
+        : current);
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [earlySubmitWait?.remainingSeconds, examTimer?.isPaused, location.pathname]);
 
   // Envia a prova quando o tempo acaba (localmente ou segundo o servidor), uma vez por vez
   const submitOnTimeout = () => {
@@ -598,7 +613,8 @@ const App: React.FC = () => {
 
   // Questões revisadas na ordem em que foram respondidas naquela tentativa
   const orderByAnswers = (reviewQuestions: Question[], result: ExamResult): Question[] => {
-    const position = new Map(result.answers.map((answer, index) => [answer.questionId, index]));
+    const answers = Array.isArray(result.answers) ? result.answers : [];
+    const position = new Map(answers.map((answer, index) => [answer.questionId, index]));
     return [...reviewQuestions].sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
   };
 
@@ -628,6 +644,7 @@ const App: React.FC = () => {
     setExamTimer(null);
     examTimerRef.current = null;
     setAnswers({});
+    setEarlySubmitWait(null);
     setCurrentQuestionIndex(0);
     setQuestions([]);
     setFinalResult(null);
@@ -959,11 +976,13 @@ const App: React.FC = () => {
 
       // Só agora o servidor libera o gabarito e as explicações para a revisão
       const reviewQuestions = await dbService.getAnsweredQuestions(user._id?.toString() || '', examToUse);
-      const position = new Map(savedResult.answers.map((answer, index) => [answer.questionId, index]));
+      const savedAnswers = Array.isArray(savedResult.answers) ? savedResult.answers : [];
+      const position = new Map(savedAnswers.map((answer, index) => [answer.questionId, index]));
       reviewQuestions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
       setQuestions(reviewQuestions);
 
       setFinalResult(savedResult);
+      setEarlySubmitWait(null);
       setHasResults(true);
       clearExamProgress(); // Clear progress after exam is completed
       clearExamTimer(); // Clear timer after exam is completed
@@ -974,7 +993,12 @@ const App: React.FC = () => {
       navigate('/results');
     } catch (err) {
       console.error('Error finishing exam:', err);
-      setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar a prova. Tente novamente.');
+      if (err instanceof ApiError && err.code === 'EXAM_TOO_EARLY') {
+        setEarlySubmitWait({ remainingSeconds: err.remainingSeconds ?? null });
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar a prova. Tente novamente.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -1021,9 +1045,23 @@ const App: React.FC = () => {
       const timePercentage = (remainingTime / EXAM_DURATION_MS) * 100;
       const isTimeWarning = remainingTime < 15 * 60 * 1000; // Less than 15 minutes
       const isTimeCritical = remainingTime < 5 * 60 * 1000; // Less than 5 minutes
+      const submitRetryBlocked = earlySubmitWait !== null && !canRetryEarlySubmission(earlySubmitWait.remainingSeconds);
 
       return (
         <div className="max-w-5xl mx-auto py-8 px-4 space-y-8 overflow-x-hidden">
+          {earlySubmitWait && (
+            <div role="status" className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 bg-amber-50 border border-amber-200 text-amber-900 rounded">
+              <p className="text-sm font-bold">{earlySubmissionWaitMessage(earlySubmitWait.remainingSeconds)}</p>
+              <Button
+                type="button"
+                onClick={() => finishExam()}
+                disabled={isSubmitting || !canRetryEarlySubmission(earlySubmitWait.remainingSeconds)}
+                isLoading={isSubmitting}
+              >
+                Reenviar prova
+              </Button>
+            </div>
+          )}
           <div className="sticky top-[72px] bg-slate-50 py-4 z-10 border-b border-slate-200">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-black text-[#1B3139] uppercase tracking-[0.2em]">
@@ -1087,7 +1125,7 @@ const App: React.FC = () => {
                   Pular
                 </Button>
               )}
-              <Button onClick={handleNext} disabled={isTimeExpired} isLoading={isSubmitting}>
+              <Button onClick={handleNext} disabled={isTimeExpired || isSubmitting || (currentQuestionIndex === questions.length - 1 && submitRetryBlocked)} isLoading={isSubmitting}>
                 {currentQuestionIndex === questions.length - 1 ? 'Finalizar Simulado' : 'Próxima Questão'}
               </Button>
             </div>
@@ -1151,7 +1189,9 @@ const App: React.FC = () => {
         navigate('/');
         return null;
       }
-      const percentage = Math.round((finalResult.score / finalResult.totalQuestions) * 100);
+      const resultsView = prepareExamResultsView(finalResult, questions);
+      const resultAnswers = Array.isArray(finalResult.answers) ? finalResult.answers : [];
+      const percentage = resultsView.percentage;
       const passed = percentage >= 70;
 
       return (
@@ -1181,7 +1221,7 @@ const App: React.FC = () => {
               {/* Donut Chart and Category Charts Side by Side */}
               {(() => {
                 // Group answers by category and calculate stats
-                const categoryStats = finalResult.answers.reduce((acc, answer) => {
+                const categoryStats = resultAnswers.reduce((acc, answer) => {
                   const category = answer.category || 'Sem Categoria';
                   if (!acc[category]) {
                     acc[category] = { correct: 0, total: 0 };
@@ -1291,8 +1331,11 @@ const App: React.FC = () => {
 
           <div className="space-y-6">
             <h3 className="text-xl font-black text-[#1B3139] uppercase tracking-widest border-l-4 border-[#FF3621] pl-4">Revisão do Simulado</h3>
-            {finalResult.answers.map((answer, index) => {
-              const question = questions.find(q => q._id === answer.questionId)!;
+            {resultsView.unavailableMessage ? (
+              <p role="status" className="p-4 bg-slate-50 border border-slate-200 text-slate-700 text-sm font-bold rounded">
+                {resultsView.unavailableMessage}
+              </p>
+            ) : resultsView.items.map(({ answer, question, index }) => {
               return (
                 <Card key={answer.questionId} className={`p-8 border-l-4 ${answer.isCorrect ? 'border-l-green-500' : 'border-l-[#FF3621]'} shadow-sm`}>
                   <div className="flex flex-col gap-6">
@@ -1309,7 +1352,8 @@ const App: React.FC = () => {
                           {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
                             <SafeImage
                               src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text || ''}
+                              showFallback
                             />
                           )}
                         </div>
@@ -1323,7 +1367,8 @@ const App: React.FC = () => {
                           {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
                             <SafeImage
                               src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text || ''}
+                              showFallback
                             />
                           )}
                         </div>
@@ -1334,6 +1379,7 @@ const App: React.FC = () => {
                             <SafeImage
                               src={question.options.find(o => o.id === question.correctOptionId)?.imageUrl}
                               alt={question.options.find(o => o.id === question.correctOptionId)?.text || ''}
+                              showFallback
                             />
                           )}
                         </div>

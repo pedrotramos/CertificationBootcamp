@@ -6,6 +6,13 @@ const HTML_TAGS = [
   'em', 'ul', 'ol', 'li', 'br', 'blockquote', 'h3', 'h4', 'a', 'span',
 ];
 
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.nodeName === 'A' && node.hasAttribute('href')) {
+    node.setAttribute('target', '_blank');
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+});
+
 export function sanitizeHtml(value: string): string {
   return DOMPurify.sanitize(value, {
     ALLOWED_TAGS: HTML_TAGS,

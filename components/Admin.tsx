@@ -503,7 +503,7 @@ const Admin: React.FC = () => {
                             <ul className="text-sm md:text-base text-slate-600 leading-relaxed list-disc list-inside space-y-2">
                                 <li>Adicione novos domínios de e-mail corporativos à whitelist para permitir o acesso ao simulado.</li>
                                 <li>Cadastre novas perguntas para os simulados.</li>
-                                <li>Limpe os resultados de um usuário permitindo que ele refaça a prova.</li>
+                                <li>Consulte resultados no painel; a exclusão de resultados individuais não está disponível.</li>
                             </ul>
                         </div>
 
