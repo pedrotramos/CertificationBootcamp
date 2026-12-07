@@ -47,7 +47,7 @@ export interface ExamResult {
   expired?: boolean;
   /** false quando o backend não libera o gabarito/revisão desta tentativa. */
   reviewAvailable?: boolean;
-  /** Motivo opcional retornado pelo backend (ex.: lowEffort ou expired). */
+  /** Motivo retornado pelo endpoint de revisão: LOW_EFFORT, EXPIRED ou NO_RESULT. */
   reason?: string;
   reviewReason?: string;
   /** número da tentativa do usuário nesta prova (1, 2, …) */

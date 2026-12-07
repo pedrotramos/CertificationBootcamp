@@ -197,6 +197,8 @@ For a production build, set it to the HTTPS base URL of the backend API. The bui
 VITE_API_URL=https://your-api.example.com/api npm run build
 ```
 
+The CSP `img-src` directive can limit image loads by host, but browser CSP does not scope a host to a URL path. `safeImageUrl` therefore enforces the approved `/pedrotramos/mock-test-images/` repository prefix for `raw.githubusercontent.com` before an image URL reaches the DOM; the CSP permits that host so the approved repository can load.
+
 ### Project Structure
 
 ```

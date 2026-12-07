@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, dbService } from './dbService';
+import { ApiError, dbService, loadReviewQuestions } from './dbService';
 
 function responder(status: number, body: unknown) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -36,6 +36,27 @@ describe('dbService – erros da API', () => {
     responder(409, { error: { code: 'EXAM_TOO_EARLY', message: 'Too early', remainingSeconds: 12 } });
     const erro = await dbService.saveResult({ userId: 'u1', exam: 'Exam', answers: [] }).catch(e => e);
     expect(erro.remainingSeconds).toBe(12);
+  });
+
+  it('preserva o contrato reviewAvailable/reason do backend para revisão indisponível', async () => {
+    responder(200, { data: [], reviewAvailable: false, reason: 'LOW_EFFORT' });
+    await expect(dbService.getAnsweredQuestions('u1', 'Exam')).resolves.toEqual({
+      questions: [], reviewAvailable: false, reason: 'LOW_EFFORT',
+    });
+  });
+
+  it.each([403, 404, 409])('loadReviewQuestions devolve revisão vazia em HTTP %i', async (status) => {
+    responder(status, { error: { code: 'REVIEW_UNAVAILABLE', message: 'Review unavailable' } });
+    await expect(loadReviewQuestions('user-review-' + status, 'Exam')).resolves.toEqual({
+      questions: [], reviewAvailable: false,
+    });
+  });
+
+  it('mantém compatibilidade com a resposta antiga em lista simples', async () => {
+    responder(200, [{ _id: 'q1' }]);
+    await expect(dbService.getAnsweredQuestions('u-legacy', 'Exam')).resolves.toEqual({
+      questions: [{ _id: 'q1' }], reviewAvailable: true,
+    });
   });
 
   it('domínio não liberado chega como FORBIDDEN', async () => {

@@ -18,13 +18,15 @@ export function prepareExamResultsView(result: ExamResult, questions: Question[]
     return question ? [{ answer, question, index }] : [];
   });
   const reviewUnavailable = result.reviewAvailable === false || result.expired === true || matchedItems.length === 0;
-  const reason = (result.reason ?? result.reviewReason ?? '').toLowerCase();
+  const reason = (result.reason ?? result.reviewReason ?? '').toUpperCase();
   const unavailableMessage = !reviewUnavailable
     ? null
-    : result.expired || reason === 'expired'
+    : result.expired || reason === 'EXPIRED'
       ? 'Revisão indisponível: o tempo da prova expirou.'
-      : reason === 'loweffort' || reason === 'low_effort'
+      : reason === 'LOW_EFFORT'
         ? 'Revisão indisponível: esta tentativa não liberou o gabarito.'
+        : reason === 'NO_RESULT'
+          ? 'Revisão indisponível: nenhum resultado foi encontrado para esta tentativa.'
         : 'Revisão indisponível.';
   const totalQuestions = Number.isFinite(result.totalQuestions) && result.totalQuestions > 0
     ? result.totalQuestions

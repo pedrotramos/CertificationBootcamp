@@ -14,3 +14,11 @@ export function earlySubmissionWaitMessage(remainingSeconds: number | null): str
 export function canRetryEarlySubmission(remainingSeconds: number | null): boolean {
   return remainingSeconds === null || remainingSeconds <= 0;
 }
+
+export function earlySubmissionDeadline(remainingSeconds: number | null, now = Date.now()): number | null {
+  return remainingSeconds === null ? null : now + Math.max(0, remainingSeconds) * 1000;
+}
+
+export function secondsUntilEarlySubmissionDeadline(deadline: number, now = Date.now()): number {
+  return Math.max(0, Math.ceil((deadline - now) / 1000));
+}

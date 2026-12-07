@@ -11,7 +11,7 @@ describe('SafeImage fallback', () => {
   });
 
   it('renders an approved raw.githubusercontent.com image', () => {
-    const { container } = render(<SafeImage src="https://raw.githubusercontent.com/pedrotramos/question-images/main/image.png" alt="imagem da questão" />);
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://raw.githubusercontent.com/pedrotramos/question-images/main/image.png');
+    const { container } = render(<SafeImage src="https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png" alt="imagem da questão" />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png');
   });
 });

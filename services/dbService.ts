@@ -15,6 +15,14 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
+export type ReviewUnavailableReason = 'LOW_EFFORT' | 'EXPIRED' | 'NO_RESULT';
+
+export interface ReviewQuestionsResult {
+  questions: Question[];
+  reviewAvailable: boolean;
+  reason?: ReviewUnavailableReason;
+}
+
 const cache = new Map<string, CacheEntry<any>>();
 
 // Cleanup function to remove expired entries
@@ -212,7 +220,7 @@ function remainingSecondsFromBody(body: unknown): number | undefined {
   return undefined;
 }
 
-async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T> {
+async function apiRequest<T>(endpoint: string, options?: RequestInit, unwrap = true): Promise<T> {
   // `headers` é separado de `...rest` para não sobrescrever o Content-Type ao enviar cabeçalhos extras
   const { headers, ...rest } = options ?? {};
   const token = getSessionToken();
@@ -257,7 +265,37 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
     );
   }
 
-  return unwrapApiBody<T>(body);
+  return unwrap ? unwrapApiBody<T>(body) : body as T;
+}
+
+function parseReviewQuestionsResponse(body: unknown): ReviewQuestionsResult {
+  if (Array.isArray(body)) {
+    return { questions: body as Question[], reviewAvailable: body.length > 0 };
+  }
+  if (!body || typeof body !== 'object') return { questions: [], reviewAvailable: false };
+
+  const envelope = body as { data?: unknown; reviewAvailable?: unknown; reason?: unknown };
+  const questions = Array.isArray(envelope.data) ? envelope.data as Question[] : [];
+  const reason = ['LOW_EFFORT', 'EXPIRED', 'NO_RESULT'].includes(String(envelope.reason))
+    ? envelope.reason as ReviewUnavailableReason
+    : undefined;
+  return {
+    questions,
+    reviewAvailable: typeof envelope.reviewAvailable === 'boolean' ? envelope.reviewAvailable : questions.length > 0,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/** Carrega a revisão, tratando respostas HTTP esperadas quando a revisão não está disponível. */
+export async function loadReviewQuestions(userId: string, exam: string, resultId?: string): Promise<ReviewQuestionsResult> {
+  try {
+    return await dbService.getAnsweredQuestions(userId, exam, resultId);
+  } catch (error) {
+    if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+      return { questions: [], reviewAvailable: false };
+    }
+    throw error;
+  }
 }
 
 export const dbService = {
@@ -400,16 +438,17 @@ export const dbService = {
   },
 
   /** Questões (com gabarito) de uma tentativa enviada; sem `resultId`, a mais recente. */
-  getAnsweredQuestions: async (userId: string, exam: string, resultId?: string): Promise<Question[]> => {
+  getAnsweredQuestions: async (userId: string, exam: string, resultId?: string): Promise<ReviewQuestionsResult> => {
     const cacheKey = `getAnsweredQuestions:${userId}:${exam}:${resultId ?? 'latest'}`;
-    const cached = getCachedData<Question[]>(cacheKey);
+    const cached = getCachedData<ReviewQuestionsResult>(cacheKey);
     if (cached !== null) {
       return cached;
     }
 
     const resultQuery = resultId ? `&resultId=${encodeURIComponent(resultId)}` : '';
     const endpoint = `/results/user/${encodeURIComponent(userId)}/questions?exam=${encodeURIComponent(exam)}${resultQuery}`;
-    const data = await apiRequest<Question[]>(endpoint);
+    const response = await apiRequest<unknown>(endpoint, undefined, false);
+    const data = parseReviewQuestionsResponse(response);
     setCachedData(cacheKey, data);
     return data;
   },

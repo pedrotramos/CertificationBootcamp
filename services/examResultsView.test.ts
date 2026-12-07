@@ -26,7 +26,7 @@ function question(id: string): Question {
 
 describe('prepareExamResultsView', () => {
   it('preserves the score and reports an unavailable low-effort review with no answers', () => {
-    const view = prepareExamResultsView(result({ reviewAvailable: false, reason: 'lowEffort' }), []);
+    const view = prepareExamResultsView(result({ reviewAvailable: false, reason: 'LOW_EFFORT' }), []);
     expect(view.percentage).toBe(60);
     expect(view.items).toEqual([]);
     expect(view.unavailableMessage).toContain('Revisão indisponível');
@@ -57,5 +57,10 @@ describe('prepareExamResultsView', () => {
     }), [question('present')]);
     expect(view.unavailableMessage).toContain('Revisão indisponível');
     expect(view.items).toEqual([]);
+  });
+
+  it('shows the backend NO_RESULT reason instead of a generic message', () => {
+    const view = prepareExamResultsView(result({ reviewAvailable: false, reason: 'NO_RESULT' }), []);
+    expect(view.unavailableMessage).toBe('Revisão indisponível: nenhum resultado foi encontrado para esta tentativa.');
   });
 });

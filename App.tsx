@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { AppState, User, Question, ExamResult, Answers } from './types';
-import { dbService, ApiError } from './services/dbService';
+import { dbService, ApiError, loadReviewQuestions } from './services/dbService';
 import { SIMULADO_QUESTION_COUNT } from './constants/simulado';
 // import { geminiService } from './services/geminiService';
 import Button from './components/Button';
@@ -18,7 +18,7 @@ import SafeHtml from './components/SafeHtml';
 import SafeImage from './components/SafeImage';
 import { EXAM_TIMER_KEY, EXAM_BUTTON_LABEL, formatTimeUntil, hasPausedExam, resolveExamStatus, type ExamStatus } from './services/statusProva';
 import { prepareExamResultsView } from './services/examResultsView';
-import { canRetryEarlySubmission, earlySubmissionWaitMessage } from './services/examSubmission';
+import { canRetryEarlySubmission, earlySubmissionDeadline, earlySubmissionWaitMessage, secondsUntilEarlySubmissionDeadline } from './services/examSubmission';
 
 const PROHIBITED_DOMAINS = [
   'gmail.com',
@@ -153,7 +153,7 @@ const App: React.FC = () => {
   const [answers, setAnswers] = useState<Answers>({});
   const [finalResult, setFinalResult] = useState<ExamResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [earlySubmitWait, setEarlySubmitWait] = useState<{ remainingSeconds: number | null } | null>(null);
+  const [earlySubmitWait, setEarlySubmitWait] = useState<{ deadline: number | null; remainingSeconds: number | null } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -185,16 +185,32 @@ const App: React.FC = () => {
   const timeoutSubmitRef = useRef(false);
 
   useEffect(() => {
-    const remainingSeconds = earlySubmitWait?.remainingSeconds;
-    if (remainingSeconds == null || remainingSeconds <= 0 || location.pathname !== '/exam' || examTimer?.isPaused) return;
+    if (!earlySubmitWait || earlySubmitWait.remainingSeconds === null) return;
+    if (location.pathname !== '/exam' || examTimer?.isPaused) {
+      if (earlySubmitWait.deadline !== null) {
+        setEarlySubmitWait((current) => current && current.deadline !== null
+          ? { deadline: null, remainingSeconds: secondsUntilEarlySubmissionDeadline(current.deadline) }
+          : current);
+      }
+      return;
+    }
 
-    const interval = window.setInterval(() => {
-      setEarlySubmitWait((current) => current && current.remainingSeconds !== null
-        ? { remainingSeconds: Math.max(0, current.remainingSeconds - 1) }
+    if (earlySubmitWait.deadline === null) {
+      setEarlySubmitWait((current) => current && current.deadline === null && current.remainingSeconds !== null
+        ? { ...current, deadline: Date.now() + current.remainingSeconds * 1000 }
         : current);
+      return;
+    }
+
+    const deadline = earlySubmitWait.deadline;
+    const interval = window.setInterval(() => {
+      setEarlySubmitWait((current) => current && current.deadline === deadline
+        ? { ...current, remainingSeconds: secondsUntilEarlySubmissionDeadline(deadline) }
+        : current);
+      if (secondsUntilEarlySubmissionDeadline(deadline) === 0) window.clearInterval(interval);
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [earlySubmitWait?.remainingSeconds, examTimer?.isPaused, location.pathname]);
+  }, [earlySubmitWait?.deadline, examTimer?.isPaused, location.pathname]);
 
   // Envia a prova quando o tempo acaba (localmente ou segundo o servidor), uma vez por vez
   const submitOnTimeout = () => {
@@ -604,10 +620,10 @@ const App: React.FC = () => {
   const openLatestResult = async (userId: string, exam: string) => {
     const results = await dbService.getUserResults(userId, exam);
     if (results.length === 0) return;
-    const reviewQuestions = await dbService.getAnsweredQuestions(userId, exam);
+    const review = await loadReviewQuestions(userId, exam);
     setHasResults(true);
-    setQuestions(orderByAnswers(reviewQuestions, results[0]));
-    setFinalResult(results[0]);
+    setQuestions(orderByAnswers(review.questions, results[0]));
+    setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason });
     navigate('/results');
   };
 
@@ -625,9 +641,9 @@ const App: React.FC = () => {
     if (!resultId || resultId === finalResult?._id?.toString()) return;
     setLoadingAttemptId(resultId);
     try {
-      const reviewQuestions = await dbService.getAnsweredQuestions(user._id.toString(), result.exam, resultId);
-      setQuestions(orderByAnswers(reviewQuestions, result));
-      setFinalResult(result);
+      const review = await loadReviewQuestions(user._id.toString(), result.exam, resultId);
+      setQuestions(orderByAnswers(review.questions, result));
+      setFinalResult({ ...result, reviewAvailable: review.reviewAvailable, reason: review.reason });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error('Error loading attempt review:', err);
@@ -688,9 +704,9 @@ const App: React.FC = () => {
       }
       const results = await dbService.getUserResults(user._id.toString(), examToUse);
       if (results.length > 0) {
-        const questions = await dbService.getAnsweredQuestions(user._id.toString(), examToUse);
-        setQuestions(questions);
-        setFinalResult(results[0]);
+        const review = await loadReviewQuestions(user._id.toString(), examToUse);
+        setQuestions(review.questions);
+        setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason });
         navigate('/results');
       } else {
         navigate('/');
@@ -975,13 +991,19 @@ const App: React.FC = () => {
       );
 
       // Só agora o servidor libera o gabarito e as explicações para a revisão
-      const reviewQuestions = await dbService.getAnsweredQuestions(user._id?.toString() || '', examToUse);
+      let review: Awaited<ReturnType<typeof loadReviewQuestions>> = { questions: [], reviewAvailable: false };
+      try {
+        review = await loadReviewQuestions(user._id?.toString() || '', examToUse);
+      } catch (reviewError) {
+        // O envio já foi salvo; uma falha ao carregar o gabarito não deve manter o aluno na prova.
+        console.error('Failed to load review after saved result:', reviewError);
+      }
       const savedAnswers = Array.isArray(savedResult.answers) ? savedResult.answers : [];
       const position = new Map(savedAnswers.map((answer, index) => [answer.questionId, index]));
-      reviewQuestions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
-      setQuestions(reviewQuestions);
+      review.questions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
+      setQuestions(review.questions);
 
-      setFinalResult(savedResult);
+      setFinalResult({ ...savedResult, reviewAvailable: review.reviewAvailable, reason: review.reason });
       setEarlySubmitWait(null);
       setHasResults(true);
       clearExamProgress(); // Clear progress after exam is completed
@@ -994,7 +1016,7 @@ const App: React.FC = () => {
     } catch (err) {
       console.error('Error finishing exam:', err);
       if (err instanceof ApiError && err.code === 'EXAM_TOO_EARLY') {
-        setEarlySubmitWait({ remainingSeconds: err.remainingSeconds ?? null });
+        setEarlySubmitWait({ deadline: earlySubmissionDeadline(err.remainingSeconds), remainingSeconds: err.remainingSeconds ?? null });
         setErrorMsg(null);
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar a prova. Tente novamente.');

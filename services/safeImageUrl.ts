@@ -5,6 +5,32 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'images.databricks.com',
   'raw.githubusercontent.com',
 ]);
+const RAW_GITHUB_IMAGE_PREFIX = ['pedrotramos', 'mock-test-images'];
+
+function isInsideApprovedRawGithubRepo(candidate: string): boolean {
+  const match = candidate.match(/^https:\/\/raw\.githubusercontent\.com(?::443)?(\/[^?#]*)/i);
+  if (!match) return false;
+
+  const rawSegments = match[1].split('/').slice(1);
+  const segments: string[] = [];
+  for (const rawSegment of rawSegments) {
+    let decoded = rawSegment;
+    try {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      }
+    } catch {
+      return false;
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return false;
+    segments.push(decoded);
+  }
+
+  return RAW_GITHUB_IMAGE_PREFIX.every((part, index) => segments[index] === part)
+    && segments.length > RAW_GITHUB_IMAGE_PREFIX.length;
+}
 
 /** Accepts same-origin URLs and HTTPS images from explicitly approved Databricks hosts. */
 export function safeImageUrl(value?: string | null): string | null {
@@ -21,6 +47,9 @@ export function safeImageUrl(value?: string | null): string | null {
     }
 
     if (url.protocol !== 'https:' || (url.port && url.port !== '443') || !ALLOWED_IMAGE_HOSTS.has(url.hostname.toLowerCase())) {
+      return null;
+    }
+    if (url.hostname.toLowerCase() === 'raw.githubusercontent.com' && !isInsideApprovedRawGithubRepo(candidate)) {
       return null;
     }
     return url.href;
