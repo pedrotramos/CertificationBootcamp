@@ -24,7 +24,9 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 
   if (node.nodeName === 'IMG') {
     const src = node.getAttribute('src');
-    const safeSrc = safeImageUrl(src);
+    const candidateSrc = src?.trim() ?? '';
+    // Data URIs são aceitos somente nos campos de imagem da questão, nunca em HTML inline.
+    const safeSrc = candidateSrc.startsWith('data:') ? null : safeImageUrl(candidateSrc);
     node.removeAttribute('srcset');
     if (!safeSrc) {
       node.removeAttribute('src');

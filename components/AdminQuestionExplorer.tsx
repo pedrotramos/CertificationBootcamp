@@ -5,6 +5,7 @@ import Button from './Button';
 import QuestionView from './QuestionView';
 import SafeHtml from './SafeHtml';
 import { safeImageUrl } from '../services/safeImageUrl';
+import { resolveEditedImageInput } from '../services/imageEdit';
 
 function optionIdForIndex(index: number): string {
     if (index >= 0 && index < 26) {
@@ -214,12 +215,17 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
 
     const previewQuestion: Question | null = useMemo(() => {
         if (!modalOpen || !editingId) return null;
+        const originalQuestion = list.find((question) => qid(question) === editingId);
+        const originalOptionImages = new Map<string, string | undefined>((originalQuestion?.options || []).map((option) => [option.id.trim().toLowerCase(), option.imageUrl] as const));
         const cleaned = editOptions
-            .map((o) => ({
-                id: o.id.trim().toLowerCase(),
-                text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim() ? safeImageUrl(o.imageUrl.trim()) ?? undefined : undefined,
-            }))
+            .map((o) => {
+                const imageInput = resolveEditedImageInput(o.imageUrl || '', originalOptionImages.get(o.id.trim().toLowerCase()));
+                return {
+                    id: o.id.trim().toLowerCase(),
+                    text: o.text.trim(),
+                    imageUrl: imageInput ? safeImageUrl(imageInput) ?? undefined : undefined,
+                };
+            })
             .filter((o) => o.id && (o.text || o.imageUrl));
         const opts =
             cleaned.length > 0
@@ -237,7 +243,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         return {
             category: cat,
             enunciado,
-            enunciadoImageUrl: editEnunciadoImageUrl.trim() || undefined,
+            enunciadoImageUrl: resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl),
             options: opts,
             correctOptionId: cid && opts.some((o) => o.id === cid) ? cid : fb,
             explanation: editExplanation.trim() || '<p class="text-slate-400 italic">Sem explicação</p>',
@@ -246,6 +252,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     }, [
         modalOpen,
         editingId,
+        list,
         editCategory,
         editExam,
         editEnunciado,
@@ -279,15 +286,18 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const handleSave = async () => {
         if (!editingId || !otpValidated) return;
         setModalError(null);
+        const originalQuestion = list.find((question) => qid(question) === editingId);
+        const originalOptionImages = new Map<string, string | undefined>((originalQuestion?.options || []).map((option) => [option.id.trim().toLowerCase(), option.imageUrl] as const));
         const cleaned = editOptions
             .map((o) => ({
                 id: o.id.trim().toLowerCase(),
                 text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim() || undefined,
+                // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
+                imageUrl: resolveEditedImageInput(o.imageUrl || '', originalOptionImages.get(o.id.trim().toLowerCase())),
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
         if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
-            setModalError('Use somente imagens HTTPS de databricks.com ou URLs locais do próprio site.');
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
             return;
         }
         for (const option of cleaned) {
@@ -306,6 +316,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             setModalError('Selecione a opção correta entre as alternativas válidas.');
             return;
         }
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl) || '';
         const payload: Omit<Question, '_id'> = {
             exam: editExam.trim(),
             category: editCategory.trim(),
@@ -313,12 +324,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             options: cleaned,
             correctOptionId: correct,
             explanation: editExplanation.trim(),
-            enunciadoImageUrl: editEnunciadoImageUrl.trim()
-                ? safeImageUrl(editEnunciadoImageUrl.trim()) ?? undefined
+            enunciadoImageUrl: enunciadoImageInput
+                ? safeImageUrl(enunciadoImageInput) ?? undefined
                 : undefined,
         };
-        if (editEnunciadoImageUrl.trim() && !payload.enunciadoImageUrl) {
-            setModalError('Use somente uma imagem HTTPS de databricks.com ou uma URL local do próprio site.');
+        if (enunciadoImageInput && !payload.enunciadoImageUrl) {
+            setModalError('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
             return;
         }
 

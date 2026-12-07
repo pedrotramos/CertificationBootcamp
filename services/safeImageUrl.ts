@@ -6,6 +6,14 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'raw.githubusercontent.com',
 ]);
 const RAW_GITHUB_IMAGE_PREFIX = ['pedrotramos', 'mock-test-images'];
+const MAX_DATA_IMAGE_URL_CHARS = 1_500_000;
+const BASE64_PAYLOAD = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+
+function isSafeDataImage(candidate: string): boolean {
+  if (candidate.length > MAX_DATA_IMAGE_URL_CHARS) return false;
+  const match = candidate.match(/^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/);
+  return Boolean(match && BASE64_PAYLOAD.test(match[2]));
+}
 
 function isInsideApprovedRawGithubRepo(candidate: string): boolean {
   const match = candidate.match(/^https:\/\/raw\.githubusercontent\.com(?::443)?(\/[^?#]*)/i);
@@ -36,6 +44,7 @@ function isInsideApprovedRawGithubRepo(candidate: string): boolean {
 export function safeImageUrl(value?: string | null): string | null {
   const candidate = value?.trim();
   if (!candidate || candidate.startsWith('//')) return null;
+  if (candidate.startsWith('data:')) return isSafeDataImage(candidate) ? candidate : null;
 
   try {
     const origin = typeof window === 'undefined' ? 'https://app.invalid' : window.location.origin;

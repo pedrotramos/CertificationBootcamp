@@ -12,6 +12,11 @@ describe('safeImageUrl', () => {
     expect(safeImageUrl('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png')).toBe('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png');
   });
 
+  it.each(['png', 'jpeg', 'gif', 'webp'])('allows valid base64 data:image/%s for image fields', (mime) => {
+    const value = `data:image/${mime};base64,aGVsbG8=`;
+    expect(safeImageUrl(value)).toBe(value);
+  });
+
   it.each([
     'javascript:alert(1)',
     'http://databricks.com/question.png',
@@ -23,6 +28,12 @@ describe('safeImageUrl', () => {
     'https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/../other/image.png',
     'https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/%2e%2e/other/image.png',
     'https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/%252e%252e/other/image.png',
+    'data:image/svg+xml;base64,PHN2Zy8+',
+    'data:text/html;base64,PGgxPkhlbGxvPC9oMT4=',
+    'data:image/png;charset=utf-8;base64,aGVsbG8=',
+    'data:image/png;base64,aGVsbG8?',
+    'data:image/png;base64,aGVsbG8===',
+    `data:image/png;base64,${'A'.repeat(1_500_000)}`,
   ])('rejects untrusted image URL %s', (url) => {
     expect(safeImageUrl(url)).toBeNull();
   });

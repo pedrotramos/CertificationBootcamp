@@ -375,7 +375,7 @@ const Admin: React.FC = () => {
             .filter((opt) => opt.id && (opt.text || opt.imageUrl));
 
         if (cleanedOptions.some((opt) => opt.imageUrl && !safeImageUrl(opt.imageUrl))) {
-            setErrorMsg('Use somente imagens HTTPS de databricks.com ou URLs locais do próprio site.');
+            setErrorMsg('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
             return;
         }
         for (const option of cleanedOptions) {
@@ -432,7 +432,7 @@ const Admin: React.FC = () => {
         if (imgUrl) {
             const safeUrl = safeImageUrl(imgUrl);
             if (!safeUrl) {
-                setErrorMsg('Use somente uma imagem HTTPS de databricks.com ou uma URL local do próprio site.');
+                setErrorMsg('Use HTTPS de hosts permitidos, URLs locais ou data:image PNG/JPEG/GIF/WebP em base64 (até 1.500.000 caracteres).');
                 return;
             }
             payload.enunciadoImageUrl = safeUrl;

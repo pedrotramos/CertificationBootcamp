@@ -86,5 +86,6 @@ describe('SafeHtml', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
     expect(html).not.toMatch(/cdn\.tailwindcss\.com|esm\.sh|type=["']importmap/i);
     expect(html).toContain('Content-Security-Policy');
+    expect(html).toMatch(/img-src[^;]*\bdata:/i);
   });
 });
