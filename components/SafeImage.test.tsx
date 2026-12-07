@@ -14,4 +14,10 @@ describe('SafeImage fallback', () => {
     const { container } = render(<SafeImage src="https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png" alt="imagem da questão" />);
     expect(container.querySelector('img')?.getAttribute('src')).toBe('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png');
   });
+
+  it('renders a backend-approved base64 raster image from a question image field', () => {
+    const src = 'data:image/png;base64,aGVsbG8=';
+    render(<SafeImage src={src} alt="imagem embutida" />);
+    expect(screen.getByRole('img', { name: 'imagem embutida' }).getAttribute('src')).toBe(src);
+  });
 });
