@@ -1,0 +1,29 @@
+import React, { useMemo } from 'react';
+import DOMPurify from 'dompurify';
+
+const HTML_TAGS = [
+  'p', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'strong',
+  'em', 'ul', 'ol', 'li', 'br', 'blockquote', 'h3', 'h4', 'a', 'span',
+];
+
+export function sanitizeHtml(value: string): string {
+  return DOMPurify.sanitize(value, {
+    ALLOWED_TAGS: HTML_TAGS,
+    ALLOWED_ATTR: ['href'],
+    ALLOW_DATA_ATTR: false,
+    FORBID_ATTR: ['style'],
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|\/(?!\/)|#|\?|\.\.?\/)/i,
+  });
+}
+
+interface SafeHtmlProps {
+  html: string;
+  as?: 'div' | 'h2' | 'p';
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+export default function SafeHtml({ html, as: Element = 'div', className, style }: SafeHtmlProps) {
+  const sanitizedHtml = useMemo(() => sanitizeHtml(html), [html]);
+  return <Element className={className} style={style} dangerouslySetInnerHTML={{ __html: sanitizedHtml }} />;
+}

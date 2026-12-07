@@ -6,6 +6,8 @@ import Card from './Card';
 import QuestionView from './QuestionView';
 import AdminQuestionExplorer from './AdminQuestionExplorer';
 import AdminResultsDashboard from './AdminResultsDashboard';
+import SafeHtml from './SafeHtml';
+import { safeImageUrl } from '../services/safeImageUrl';
 
 /** IDs enviados à base: letras minúsculas (a–z); na UI exibimos maiúsculas. */
 function optionIdForIndex(index: number): string {
@@ -159,7 +161,7 @@ const Admin: React.FC = () => {
             .map((opt) => ({
                 id: opt.id.trim().toLowerCase(),
                 text: opt.text.trim(),
-                imageUrl: opt.imageUrl?.trim(),
+                imageUrl: opt.imageUrl?.trim() ? safeImageUrl(opt.imageUrl.trim()) ?? undefined : undefined,
             }))
             .filter((opt) => opt.id && (opt.text || opt.imageUrl));
 
@@ -266,9 +268,9 @@ const Admin: React.FC = () => {
         setIsValidatingOtp(true);
         setErrorMsg(null);
         try {
-            const result = await dbService.validateOTP(email.trim(), otp);
+            const result = await dbService.validateOTP(email.trim(), otp, { admin: true });
             if (result.valid) {
-                dbService.setAdminAuth(email.trim(), otp);
+                dbService.setAdminAuth(email.trim(), otp, result.adminToken ?? result.admin_token);
                 setOtpValidated(true);
                 setErrorMsg(null);
             } else {
@@ -368,9 +370,17 @@ const Admin: React.FC = () => {
             .map((opt) => ({
                 id: opt.id.trim().toLowerCase(),
                 text: opt.text.trim(),
-                imageUrl: opt.imageUrl?.trim(),
+                imageUrl: opt.imageUrl?.trim() || undefined,
             }))
             .filter((opt) => opt.id && (opt.text || opt.imageUrl));
+
+        if (cleanedOptions.some((opt) => opt.imageUrl && !safeImageUrl(opt.imageUrl))) {
+            setErrorMsg('Use somente imagens HTTPS de databricks.com ou URLs locais do próprio site.');
+            return;
+        }
+        for (const option of cleanedOptions) {
+            if (option.imageUrl) option.imageUrl = safeImageUrl(option.imageUrl) ?? undefined;
+        }
 
         if (cleanedOptions.length < 4) {
             setErrorMsg('Cadastre pelo menos quatro alternativas válidas (texto ou imagem em cada uma).');
@@ -420,7 +430,12 @@ const Admin: React.FC = () => {
 
         const imgUrl = questionEnunciadoImageUrl.trim();
         if (imgUrl) {
-            payload.enunciadoImageUrl = imgUrl;
+            const safeUrl = safeImageUrl(imgUrl);
+            if (!safeUrl) {
+                setErrorMsg('Use somente uma imagem HTTPS de databricks.com ou uma URL local do próprio site.');
+                return;
+            }
+            payload.enunciadoImageUrl = safeUrl;
         }
 
         setIsSubmittingQuestion(true);
@@ -979,15 +994,14 @@ const Admin: React.FC = () => {
                                                                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
                                                                                 Questão 1
                                                                             </span>
-                                                                            <div
+                                                                            <SafeHtml
+                                                                                as="div"
                                                                                 className="text-lg font-bold text-[#1B3139] leading-snug break-words [&_pre]:whitespace-pre-wrap"
                                                                                 style={{
                                                                                     wordBreak: 'break-word',
                                                                                     overflowWrap: 'break-word',
                                                                                 }}
-                                                                                dangerouslySetInnerHTML={{
-                                                                                    __html: previewQuestion.enunciado,
-                                                                                }}
+                                                                                html={previewQuestion.enunciado}
                                                                             />
                                                                         </div>
                                                                         <div className="pt-2">
@@ -1036,15 +1050,14 @@ const Admin: React.FC = () => {
                                                                                             />
                                                                                         </svg>
                                                                                     </div>
-                                                                                    <div
+                                                                                    <SafeHtml
+                                                                                        as="div"
                                                                                         className="text-slate-200 text-sm leading-relaxed font-medium [&_a]:text-[#FF3621] [&_a]:underline break-words"
                                                                                         style={{
                                                                                             wordBreak: 'break-word',
                                                                                             overflowWrap: 'break-word',
                                                                                         }}
-                                                                                        dangerouslySetInnerHTML={{
-                                                                                            __html: previewQuestion.explanation,
-                                                                                        }}
+                                                                                        html={previewQuestion.explanation}
                                                                                     />
                                                                                 </div>
                                                                             </details>

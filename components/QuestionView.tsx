@@ -1,25 +1,15 @@
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Question, Option } from '../types';
 import Card from './Card';
+import SafeHtml from './SafeHtml';
+import SafeImage from './SafeImage';
 
 interface QuestionViewProps {
   question: Question;
   selectedOptionId?: string;
   onSelectOption: (optionId: string) => void;
 }
-
-const ImageWithFallback: React.FC<{ src: string; alt: string; className?: string }> = ({ src, alt, className }) => {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <div className="w-full p-4 text-center text-sm font-bold text-slate-500 bg-slate-50 border border-dashed border-slate-300 rounded">
-        Imagem indisponível — o conteúdo desta questão não depende mais de imagem externa; avise o suporte se algo parecer faltar.
-      </div>
-    );
-  }
-  return <img src={src} alt={alt} className={className} onError={() => setFailed(true)} loading="lazy" />;
-};
 
 const QuestionView: React.FC<QuestionViewProps> = ({
   question,
@@ -32,17 +22,19 @@ const QuestionView: React.FC<QuestionViewProps> = ({
         <span className="px-3 py-1 bg-slate-100 text-[#1B3139] border border-slate-200 rounded text-xs font-black uppercase tracking-widest">
           CATEGORIA: {question.category}
         </span>
-        <h2
+        <SafeHtml
+          as="h2"
           className="text-2xl md:text-3xl font-extrabold text-[#1B3139] leading-tight break-words [&_pre]:whitespace-pre-wrap [&_pre]:break-words [&_pre]:overflow-wrap-anywhere [&_pre]:max-w-full"
           style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
-          dangerouslySetInnerHTML={{ __html: question.enunciado }}
+          html={question.enunciado}
         />
         {question.enunciadoImageUrl && (
           <div className="bg-white p-2 border border-slate-200 rounded overflow-hidden">
-            <ImageWithFallback
+            <SafeImage
               src={question.enunciadoImageUrl}
               alt="Contexto Técnico"
               className="w-full h-auto max-w-full rounded shadow-sm grayscale-0 hover:grayscale-0 transition-all object-contain"
+              showFallback
             />
           </div>
         )}
@@ -78,17 +70,18 @@ const QuestionView: React.FC<QuestionViewProps> = ({
               >
                 {option.id.toUpperCase()}
               </span>
-              <div
+              <SafeHtml
                 className={`text-base font-bold break-words flex-1 min-w-0 [&_pre]:whitespace-pre-wrap [&_pre]:break-words [&_pre]:overflow-wrap-anywhere [&_pre]:max-w-full ${selectedOptionId === option.id ? 'text-[#FF3621]' : 'text-[#1B3139]'}`}
                 style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
-                dangerouslySetInnerHTML={{ __html: option.text || '' }}
+                html={option.text || ''}
               />
               {option.imageUrl && (
                 <div className="bg-white p-1 rounded border border-slate-100 overflow-hidden flex-shrink-0 w-full sm:w-auto">
-                  <ImageWithFallback
+                  <SafeImage
                     src={option.imageUrl}
                     alt={option.text}
                     className="max-w-full h-auto object-contain"
+                    showFallback
                   />
                 </div>
               )}

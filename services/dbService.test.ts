@@ -13,6 +13,8 @@ function responder(status: number, body: unknown) {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
+  dbService.clearAdminAuth();
 });
 
 describe('dbService – erros da API', () => {
@@ -30,10 +32,51 @@ describe('dbService – erros da API', () => {
   });
 
   it('sessão inválida descarta o token guardado', async () => {
-    localStorage.setItem('sessionToken', 'velho');
+    sessionStorage.setItem('sessionToken', 'velho');
     responder(401, { error: { code: 'SESSION_INVALID', message: 'Session invalid' } });
     await dbService.getCurrentUser().catch(() => undefined);
     expect(localStorage.getItem('sessionToken')).toBeNull();
+    expect(sessionStorage.getItem('sessionToken')).toBeNull();
+  });
+
+  it('remove a sessão legada de localStorage ao consultar autenticação', () => {
+    localStorage.setItem('sessionToken', 'token-legado');
+    expect(dbService.hasSession()).toBe(false);
+    expect(localStorage.getItem('sessionToken')).toBeNull();
+  });
+
+  it('guarda o token de aluno apenas em sessionStorage', async () => {
+    responder(200, { data: { valid: true, token: 'token-sessao' } });
+    await dbService.validateOTP('aluno@example.com', '123456');
+    expect(sessionStorage.getItem('sessionToken')).toBe('token-sessao');
+    expect(localStorage.getItem('sessionToken')).toBeNull();
+  });
+
+  it('mantém o token de admin em memória e prioriza Authorization', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: { success: true } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    dbService.setAdminAuth('admin@databricks.com', '123456', 'admin-bearer');
+    await dbService.addDomain('example.com', 'admin@databricks.com', 'Example');
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer admin-bearer');
+    expect(fetchMock.mock.calls[0][1].headers['X-Admin-Otp']).toBeUndefined();
+  });
+
+  it('não persiste o token de admin curto junto à sessão longa do aluno', async () => {
+    responder(200, { data: { valid: true, token: 'token-aluno', adminToken: 'token-admin-curto' } });
+    const result = await dbService.validateOTP('admin@databricks.com', '123456', { admin: true });
+    expect(result.adminToken).toBe('token-admin-curto');
+    expect(sessionStorage.getItem('sessionToken')).toBeNull();
+  });
+
+  it('usa os headers de OTP antigos enquanto o backend não emite adminToken', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: { success: true } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    dbService.setAdminAuth('admin@databricks.com', '654321');
+    await dbService.addDomain('example.com', 'admin@databricks.com', 'Example');
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'X-Admin-Email': 'admin@databricks.com',
+      'X-Admin-Otp': '654321',
+    });
   });
 
   it('não existe mais consulta pública de domínio', () => {

@@ -137,7 +137,9 @@ const SESSION_TOKEN_KEY = 'sessionToken';
 
 function getSessionToken(): string | null {
   try {
-    return localStorage.getItem(SESSION_TOKEN_KEY);
+    // Drop tokens written by older builds and keep the active session tab-scoped.
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    return sessionStorage.getItem(SESSION_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -146,16 +148,18 @@ function getSessionToken(): string | null {
 function clearSessionToken(): void {
   cache.clear(); // respostas em cache pertencem ao usuário que está saindo
   try {
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
     localStorage.removeItem(SESSION_TOKEN_KEY);
   } catch {
     /* ignore */
   }
 }
 
-// Sessão de admin (e-mail + OTP já validado), enviada nas rotas protegidas do backend
-let adminAuth: { email: string; otp: string } | null = null;
+// Token administrativo fica só em memória; o OTP é fallback enquanto o backend migra o contrato.
+let adminAuth: { email: string; otp: string; token?: string } | null = null;
 
 function adminHeaders(): Record<string, string> {
+  if (adminAuth?.token) return { Authorization: `Bearer ${adminAuth.token}` };
   return adminAuth ? { 'X-Admin-Email': adminAuth.email, 'X-Admin-Otp': adminAuth.otp } : {};
 }
 
@@ -253,8 +257,8 @@ export const dbService = {
   /** Usuário dono da sessão (null se o OTP foi validado mas o cadastro ainda não foi feito). */
   getCurrentUser: async (): Promise<User | null> => apiRequest<User | null>('/users/me'),
 
-  setAdminAuth: (email: string, otp: string): void => {
-    adminAuth = { email, otp };
+  setAdminAuth: (email: string, otp: string, token?: string): void => {
+    adminAuth = { email, otp, token };
   },
 
   clearAdminAuth: (): void => {
@@ -263,7 +267,7 @@ export const dbService = {
 
   getAdminResultsDashboard: async (email: string, otp: string): Promise<AdminResultsDashboardData> =>
     apiRequest<AdminResultsDashboardData>('/admin/results-dashboard', {
-      headers: { 'X-Admin-Email': email, 'X-Admin-Otp': otp },
+      headers: adminAuth?.email === email ? adminHeaders() : { 'X-Admin-Email': email, 'X-Admin-Otp': otp },
     }),
 
   /** Inicia ou retoma a prova no servidor; devolve o tempo restante (fonte da verdade do cronômetro). */
@@ -428,13 +432,22 @@ export const dbService = {
     });
   },
 
-  validateOTP: async (email: string, otp: string): Promise<{ valid: boolean; message?: string; token?: string }> => {
-    const result = await apiRequest<{ valid: boolean; message?: string; token?: string }>('/otp/validate', {
+  validateOTP: async (
+    email: string,
+    otp: string,
+    options: { admin?: boolean } = {},
+  ): Promise<{ valid: boolean; message?: string; token?: string; adminToken?: string; admin_token?: string }> => {
+    const result = await apiRequest<{ valid: boolean; message?: string; token?: string; adminToken?: string; admin_token?: string }>('/otp/validate', {
       method: 'POST',
       body: JSON.stringify({ email, otp }),
     });
-    if (result.valid && result.token) {
-      localStorage.setItem(SESSION_TOKEN_KEY, result.token);
+    if (result.valid && result.token && !options.admin) {
+      try {
+        sessionStorage.setItem(SESSION_TOKEN_KEY, result.token);
+        localStorage.removeItem(SESSION_TOKEN_KEY);
+      } catch {
+        // Storage can be disabled; the server validation remains successful for this request.
+      }
     }
     return result;
   },

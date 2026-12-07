@@ -14,6 +14,8 @@ import Admin from './components/Admin';
 import type { ExamClock, ExamStatusInfo } from './types';
 import ConfirmDialog from './components/ConfirmDialog';
 import AttemptsEvolution from './components/AttemptsEvolution';
+import SafeHtml from './components/SafeHtml';
+import SafeImage from './components/SafeImage';
 import { EXAM_TIMER_KEY, EXAM_BUTTON_LABEL, formatTimeUntil, hasPausedExam, resolveExamStatus, type ExamStatus } from './services/statusProva';
 
 const PROHIBITED_DOMAINS = [
@@ -1296,7 +1298,7 @@ const App: React.FC = () => {
                   <div className="flex flex-col gap-6">
                     <div className="space-y-2">
                       <span className="text-xs font-black text-slate-400 uppercase tracking-widest">Questão {index + 1}</span>
-                      <p className="text-lg font-bold text-[#1B3139] leading-snug" dangerouslySetInnerHTML={{ __html: question.enunciado }} />
+                      <SafeHtml as="p" className="text-lg font-bold text-[#1B3139] leading-snug" html={question.enunciado} />
                     </div>
 
                     {answer.isCorrect && (
@@ -1305,7 +1307,7 @@ const App: React.FC = () => {
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
                           <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text || 'Nenhuma'}</span>
                           {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
+                            <SafeImage
                               src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
                               alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
                             />
@@ -1319,7 +1321,7 @@ const App: React.FC = () => {
                           <span className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Sua Resposta</span>
                           <span className="font-bold text-slate-700">{question.options.find(o => o.id === answer.selectedOptionId)?.text}</span>
                           {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
+                            <SafeImage
                               src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
                               alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
                             />
@@ -1328,10 +1330,10 @@ const App: React.FC = () => {
                         <div className="p-4 bg-green-50 border border-green-100 rounded-sm">
                           <span className="block text-xs font-black text-green-600 uppercase tracking-widest mb-2">Gabarito Oficial</span>
                           <span className="font-black text-green-800">{question.options.find(o => o.id === question.correctOptionId)?.text}</span>
-                          {question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl && (
-                            <img
-                              src={question.options.find(o => o.id === answer.selectedOptionId)?.imageUrl}
-                              alt={question.options.find(o => o.id === answer.selectedOptionId)?.text}
+                          {question.options.find(o => o.id === question.correctOptionId)?.imageUrl && (
+                            <SafeImage
+                              src={question.options.find(o => o.id === question.correctOptionId)?.imageUrl}
+                              alt={question.options.find(o => o.id === question.correctOptionId)?.text || ''}
                             />
                           )}
                         </div>
@@ -1367,7 +1369,7 @@ const App: React.FC = () => {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
                             </svg>
                           </div>
-                          <p className="text-slate-200 text-sm leading-relaxed font-medium" dangerouslySetInnerHTML={{ __html: question.explanation }}></p>
+                          <SafeHtml as="p" className="text-slate-200 text-sm leading-relaxed font-medium" html={question.explanation} />
                         </div>
                       </details>
                     </div>

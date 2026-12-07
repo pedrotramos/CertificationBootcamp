@@ -3,6 +3,8 @@ import { dbService } from '../services/dbService';
 import type { Question } from '../types';
 import Button from './Button';
 import QuestionView from './QuestionView';
+import SafeHtml from './SafeHtml';
+import { safeImageUrl } from '../services/safeImageUrl';
 
 function optionIdForIndex(index: number): string {
     if (index >= 0 && index < 26) {
@@ -216,7 +218,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             .map((o) => ({
                 id: o.id.trim().toLowerCase(),
                 text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim(),
+                imageUrl: o.imageUrl?.trim() ? safeImageUrl(o.imageUrl.trim()) ?? undefined : undefined,
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
         const opts =
@@ -281,9 +283,16 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             .map((o) => ({
                 id: o.id.trim().toLowerCase(),
                 text: o.text.trim(),
-                imageUrl: o.imageUrl?.trim(),
+                imageUrl: o.imageUrl?.trim() || undefined,
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
+        if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
+            setModalError('Use somente imagens HTTPS de databricks.com ou URLs locais do próprio site.');
+            return;
+        }
+        for (const option of cleaned) {
+            if (option.imageUrl) option.imageUrl = safeImageUrl(option.imageUrl) ?? undefined;
+        }
         if (cleaned.length < 4) {
             setModalError('É necessário pelo menos quatro alternativas válidas.');
             return;
@@ -304,8 +313,14 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             options: cleaned,
             correctOptionId: correct,
             explanation: editExplanation.trim(),
-            enunciadoImageUrl: editEnunciadoImageUrl.trim(),
+            enunciadoImageUrl: editEnunciadoImageUrl.trim()
+                ? safeImageUrl(editEnunciadoImageUrl.trim()) ?? undefined
+                : undefined,
         };
+        if (editEnunciadoImageUrl.trim() && !payload.enunciadoImageUrl) {
+            setModalError('Use somente uma imagem HTTPS de databricks.com ou uma URL local do próprio site.');
+            return;
+        }
 
         setSaving(true);
         try {
@@ -646,12 +661,11 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                         </svg>
                                     </summary>
                                     <div className="mt-3 p-4 bg-[#1B3139] text-white rounded-sm border-l-4 border-[#FF3621] text-sm leading-relaxed">
-                                        <div
+                                        <SafeHtml
+                                            as="div"
                                             className="text-slate-200 font-medium break-words"
                                             style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}
-                                            dangerouslySetInnerHTML={{
-                                                __html: editExplanation.trim() || '<p class="text-slate-400 italic">(vazio)</p>',
-                                            }}
+                                            html={editExplanation.trim() || '<p class="text-slate-400 italic">(vazio)</p>'}
                                         />
                                     </div>
                                 </details>
