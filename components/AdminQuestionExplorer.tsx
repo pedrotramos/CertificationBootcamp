@@ -330,7 +330,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 text: o.text.trim(),
                 // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
                 imageUrl: resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved),
-                imageOmitted: o.imageRemoved ? false : o.imageOmitted,
+                imageOmitted: imageInput || o.imageRemoved ? false : o.imageOmitted,
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
         if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
@@ -603,7 +603,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                                onClick={() => setPage((p) => browseHasMore === true ? p + 1 : Math.min(totalPages, p + 1))}
                                 disabled={loadingList || !(browseHasMore ?? page < totalPages)}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
