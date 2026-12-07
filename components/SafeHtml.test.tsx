@@ -43,9 +43,7 @@ describe('SafeHtml', () => {
     'https://raw.githubusercontent.com/pedrotramos/another-repo/main/image.png',
   ])('removes an image source outside the shared URL policy: %s', (src) => {
     const { container } = render(<SafeHtml html={`<img src="${src}" alt="safe fallback" referrerpolicy="unsafe-url">`} />);
-    const image = container.querySelector('img');
-    expect(image?.hasAttribute('src')).toBe(false);
-    expect(image?.hasAttribute('referrerpolicy')).toBe(false);
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('preserva HTML permitido e define atributos seguros em links com href', () => {
@@ -86,6 +84,9 @@ describe('SafeHtml', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
     expect(html).not.toMatch(/cdn\.tailwindcss\.com|esm\.sh|type=["']importmap/i);
     expect(html).toContain('Content-Security-Policy');
-    expect(html).toMatch(/img-src[^;]*\bdata:/i);
+    expect(html).toMatch(/img-src data:[^;]*https:\/\/\*\.databricks\.com/i);
+    expect(html).not.toMatch(/img-src[^;]*['"]self['"]/i);
+    expect(html).not.toMatch(/img-src[^;]*localhost/i);
+    expect(html).toContain('https://*.databricks.com');
   });
 });

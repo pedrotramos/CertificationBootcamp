@@ -1,10 +1,3 @@
-const ALLOWED_IMAGE_HOSTS = new Set([
-  'databricks.com',
-  'www.databricks.com',
-  'docs.databricks.com',
-  'images.databricks.com',
-  'raw.githubusercontent.com',
-]);
 const RAW_GITHUB_IMAGE_PREFIX = ['pedrotramos', 'mock-test-images'];
 const MAX_DATA_IMAGE_BYTES = 1_000_000;
 const MAX_DATA_IMAGE_URL_CHARS = 1_400_000;
@@ -53,8 +46,11 @@ function isInsideApprovedRawGithubRepo(candidate: string): boolean {
     && segments.length > RAW_GITHUB_IMAGE_PREFIX.length;
 }
 
-/** Accepts same-origin URLs, approved HTTPS hosts, and bounded raster data URLs for image fields. */
-export function safeImageUrl(value?: string | null): string | null {
+/** Accepts HTTPS Databricks/raw-image hosts, bounded raster data URLs, and localhost URLs in development. */
+export function safeImageUrl(
+  value?: string | null,
+  options: { development?: boolean } = {},
+): string | null {
   const candidate = value?.trim();
   if (!candidate || candidate.startsWith('//')) return null;
   if (candidate.startsWith('data:')) return isSafeDataImage(candidate) ? candidate : null;
@@ -64,17 +60,23 @@ export function safeImageUrl(value?: string | null): string | null {
     const url = new URL(candidate, origin);
     if (url.username || url.password) return null;
 
-    if (url.origin === origin && (url.protocol === 'https:' || url.protocol === 'http:')) {
+    const development = options.development ?? import.meta.env.DEV;
+    if (development && url.protocol === 'http:' && url.hostname.toLowerCase() === 'localhost') {
       return url.href;
     }
 
-    if (url.protocol !== 'https:' || (url.port && url.port !== '443') || !ALLOWED_IMAGE_HOSTS.has(url.hostname.toLowerCase())) {
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || (url.port && url.port !== '443')) {
       return null;
     }
-    if (url.hostname.toLowerCase() === 'raw.githubusercontent.com' && !isInsideApprovedRawGithubRepo(candidate)) {
-      return null;
+
+    if (hostname === 'raw.githubusercontent.com') {
+      return isInsideApprovedRawGithubRepo(candidate) ? url.href : null;
     }
-    return url.href;
+    if (hostname === 'databricks.com' || hostname.endsWith('.databricks.com')) {
+      return url.href;
+    }
+    return null;
   } catch {
     return null;
   }

@@ -5,7 +5,7 @@ import Button from './Button';
 import QuestionView from './QuestionView';
 import SafeHtml from './SafeHtml';
 import { safeImageUrl } from '../services/safeImageUrl';
-import { hasUnreplacedOmittedImages, resolveEditedImageInput } from '../services/imageEdit';
+import { confirmAndRemoveImage, hasUnreplacedOmittedImages, resolveEditedImageInput } from '../services/imageEdit';
 
 function optionIdForIndex(index: number): string {
     if (index >= 0 && index < 26) {
@@ -20,6 +20,7 @@ interface EditableOptionRow {
     imageUrl?: string;
     originalImageUrl?: string;
     imageOmitted?: boolean;
+    imageRemoved?: boolean;
 }
 
 function withSequentialOptionIds(rows: EditableOptionRow[]): EditableOptionRow[] {
@@ -67,6 +68,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [exploreExam, setExploreExam] = useState('');
     const [list, setList] = useState<Question[]>([]);
     const [browseTotal, setBrowseTotal] = useState(0);
+    const [browseHasMore, setBrowseHasMore] = useState<boolean | undefined>();
     const [page, setPage] = useState(1);
     const [searchInput, setSearchInput] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -84,6 +86,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [editExam, setEditExam] = useState('');
     const [editEnunciado, setEditEnunciado] = useState('');
     const [editEnunciadoImageUrl, setEditEnunciadoImageUrl] = useState('');
+    const [editEnunciadoImageRemoved, setEditEnunciadoImageRemoved] = useState(false);
     const [editOptions, setEditOptions] = useState<EditableOptionRow[]>([]);
     const [editCorrectId, setEditCorrectId] = useState('');
     const [editExplanation, setEditExplanation] = useState('');
@@ -131,6 +134,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         if (!otpValidated || !exploreExam.trim()) {
             setList([]);
             setBrowseTotal(0);
+            setBrowseHasMore(undefined);
             setSemanticRanked(false);
             setSearchMatchMode(undefined);
             setListError(null);
@@ -152,6 +156,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 if (cancelled) return;
                 setList(res.questions);
                 setBrowseTotal(res.total);
+                setBrowseHasMore(res.hasMore);
                 setSemanticRanked(res.semanticRanked);
                 setSearchMatchMode(res.searchMatchMode);
                 if (res.page !== page) {
@@ -187,12 +192,14 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         setEditExam(q.exam || '');
         setEditEnunciado(q.enunciado || '');
         setEditEnunciadoImageUrl(q.enunciadoImageUrl || '');
+        setEditEnunciadoImageRemoved(false);
         const raw = (q.options || []).map((o) => ({
             id: o.id,
             text: o.text || '',
             imageUrl: o.imageUrl || '',
             originalImageUrl: o.imageUrl,
             imageOmitted: o.imageOmitted,
+            imageRemoved: false,
         }));
         const padded =
             raw.length >= 4
@@ -226,12 +233,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         const originalQuestion = list.find((question) => qid(question) === editingId);
         const cleaned = editOptions
             .map((o) => {
-                const imageInput = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl);
+                const imageInput = resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved);
                 return {
                     id: o.id.trim().toLowerCase(),
                     text: o.text.trim(),
                     imageUrl: imageInput ? safeImageUrl(imageInput) ?? undefined : undefined,
-                    imageOmitted: imageInput ? false : o.imageOmitted,
+                    imageOmitted: imageInput || o.imageRemoved ? false : o.imageOmitted,
                 };
             })
             .filter((o) => o.id && (o.text || o.imageUrl || o.imageOmitted));
@@ -248,12 +255,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         const cat = editCategory.trim() || 'Categoria';
         const cid = editCorrectId.trim().toLowerCase();
         const fb = opts[0]?.id ?? 'a';
-        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl);
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl, editEnunciadoImageRemoved);
         return {
             category: cat,
             enunciado,
             enunciadoImageUrl: enunciadoImageInput,
-            enunciadoImageOmitted: enunciadoImageInput ? false : originalQuestion?.enunciadoImageOmitted,
+            enunciadoImageOmitted: enunciadoImageInput || editEnunciadoImageRemoved ? false : originalQuestion?.enunciadoImageOmitted,
             options: opts,
             correctOptionId: cid && opts.some((o) => o.id === cid) ? cid : fb,
             explanation: editExplanation.trim() || '<p class="text-slate-400 italic">Sem explicação</p>',
@@ -267,6 +274,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         editExam,
         editEnunciado,
         editEnunciadoImageUrl,
+        editEnunciadoImageRemoved,
         editOptions,
         editCorrectId,
         editExplanation,
@@ -276,10 +284,29 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const handleOptionChange = (index: number, field: 'text' | 'imageUrl', value: string) => {
         setEditOptions((prev) => {
             const next = [...prev];
-            const row = { ...next[index], [field]: value };
+            const row = { ...next[index], [field]: value, ...(field === 'imageUrl' ? { imageRemoved: false } : {}) };
             next[index] = row;
             return next;
         });
+    };
+
+    const handleRemoveEnunciadoImage = () => {
+        confirmAndRemoveImage(
+            () => window.confirm('Remover a imagem do enunciado? Esta alteração será aplicada ao salvar.'),
+            () => {
+                setEditEnunciadoImageUrl('');
+                setEditEnunciadoImageRemoved(true);
+            },
+        );
+    };
+
+    const handleRemoveOptionImage = (index: number) => {
+        confirmAndRemoveImage(
+            () => window.confirm('Remover a imagem desta alternativa? Esta alteração será aplicada ao salvar.'),
+            () => setEditOptions((prev) => prev.map((option, optionIndex) => optionIndex === index
+                ? { ...option, imageUrl: '', imageRemoved: true }
+                : option)),
+        );
     };
 
     const handleAddOption = () => {
@@ -302,7 +329,8 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 id: o.id.trim().toLowerCase(),
                 text: o.text.trim(),
                 // Um campo limpo no formulário preserva a imagem existente durante edições de texto.
-                imageUrl: resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl),
+                imageUrl: resolveEditedImageInput(o.imageUrl || '', o.originalImageUrl, o.imageRemoved),
+                imageOmitted: o.imageRemoved ? false : o.imageOmitted,
             }))
             .filter((o) => o.id && (o.text || o.imageUrl));
         if (cleaned.some((option) => option.imageUrl && !safeImageUrl(option.imageUrl))) {
@@ -325,11 +353,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             setModalError('Selecione a opção correta entre as alternativas válidas.');
             return;
         }
-        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl) || '';
+        const enunciadoImageInput = resolveEditedImageInput(editEnunciadoImageUrl, originalQuestion?.enunciadoImageUrl, editEnunciadoImageRemoved) || '';
         if (originalQuestion && hasUnreplacedOmittedImages(
             originalQuestion.enunciadoImageOmitted,
             editEnunciadoImageUrl,
             editOptions,
+            editEnunciadoImageRemoved,
         )) {
             setModalError('Substitua as imagens marcadas como indisponíveis antes de salvar para não removê-las do cadastro.');
             return;
@@ -362,6 +391,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             });
             setList(res.questions);
             setBrowseTotal(res.total);
+            setBrowseHasMore(res.hasMore);
             setSemanticRanked(res.semanticRanked);
             setSearchMatchMode(res.searchMatchMode);
             if (res.page !== page) {
@@ -391,6 +421,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             });
             setList(res.questions);
             setBrowseTotal(res.total);
+            setBrowseHasMore(res.hasMore);
             setSemanticRanked(res.semanticRanked);
             setSearchMatchMode(res.searchMatchMode);
             if (res.page !== page) {
@@ -573,7 +604,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                disabled={loadingList || page >= totalPages}
+                                disabled={loadingList || !(browseHasMore ?? page < totalPages)}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                                 Próxima
@@ -735,10 +766,23 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                     <input
                                         className={inputClasses}
                                         value={editEnunciadoImageUrl}
-                                        onChange={(e) => setEditEnunciadoImageUrl(e.target.value)}
+                                        onChange={(e) => {
+                                            setEditEnunciadoImageUrl(e.target.value);
+                                            setEditEnunciadoImageRemoved(false);
+                                        }}
                                         disabled={saving || deleting}
                                         placeholder="Opcional"
                                     />
+                                    {(editEnunciadoImageUrl.trim() || previewQuestion.enunciadoImageOmitted) && !editEnunciadoImageRemoved && (
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveEnunciadoImage}
+                                            className="text-[10px] font-black uppercase text-red-600 hover:text-red-800"
+                                            disabled={saving || deleting}
+                                        >
+                                            Remover imagem
+                                        </button>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <div className="flex justify-between items-center gap-2">
@@ -765,13 +809,25 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                                                     onChange={(e) => handleOptionChange(index, 'text', e.target.value)}
                                                     disabled={saving || deleting}
                                                 />
-                                                <input
-                                                    className={`col-span-4 ${optionCellInputClasses}`}
-                                                    placeholder="URL img"
-                                                    value={opt.imageUrl || ''}
-                                                    onChange={(e) => handleOptionChange(index, 'imageUrl', e.target.value)}
-                                                    disabled={saving || deleting}
-                                                />
+                                                <div className="col-span-4 space-y-1">
+                                                    <input
+                                                        className={`w-full ${optionCellInputClasses}`}
+                                                        placeholder="URL img"
+                                                        value={opt.imageUrl || ''}
+                                                        onChange={(e) => handleOptionChange(index, 'imageUrl', e.target.value)}
+                                                        disabled={saving || deleting}
+                                                    />
+                                                    {(opt.imageUrl?.trim() || opt.originalImageUrl?.trim() || opt.imageOmitted) && !opt.imageRemoved && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveOptionImage(index)}
+                                                            className="text-[9px] font-black uppercase text-red-600 hover:text-red-800"
+                                                            disabled={saving || deleting}
+                                                        >
+                                                            Remover imagem
+                                                        </button>
+                                                    )}
+                                                </div>
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveOption(index)}

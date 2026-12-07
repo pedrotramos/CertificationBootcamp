@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "EXAM_TOO_EARLY",
+    "message": "Exam cannot be submitted yet",
+    "minActiveSeconds": 540,
+    "activeSeconds": 539,
+    "remainingSeconds": 1
+  }
+}

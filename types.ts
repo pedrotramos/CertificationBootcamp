@@ -36,6 +36,7 @@ export interface BrowseQuestionsResponse {
   total: number;
   page: number;
   pageSize: number;
+  hasMore?: boolean;
   semanticRanked: boolean;
   searchMatchMode?: 'strict' | 'relaxed';
 }

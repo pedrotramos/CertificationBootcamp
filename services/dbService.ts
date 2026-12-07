@@ -390,10 +390,30 @@ export const dbService = {
     return data;
   },
 
-  /** Todas as perguntas de uma prova (ordem: categoria, id) — uso administrativo. */
+  /** Todas as perguntas de uma prova, seguindo a paginação listAll do backend. */
   listAllQuestionsForExam: async (exam: string): Promise<Question[]> => {
     const q = encodeURIComponent(exam.trim());
-    return apiRequest<Question[]>(`/questions?exam=${q}&listAll=1`, { headers: adminHeaders() });
+    const pageSize = 500;
+    const questions: Question[] = [];
+    let page = 1;
+
+    while (true) {
+      const body = await apiRequest<unknown>(
+        `/questions?exam=${q}&listAll=1&page=${page}&pageSize=${pageSize}`,
+        { headers: adminHeaders() },
+        false,
+      );
+      // Compatibilidade com versões antigas que devolviam diretamente Question[].
+      if (Array.isArray(body)) return questions.concat(body as Question[]);
+      if (!body || typeof body !== 'object') return questions;
+
+      const envelope = body as { data?: unknown; hasMore?: unknown };
+      const batch = Array.isArray(envelope.data) ? envelope.data as Question[] : [];
+      questions.push(...batch);
+      // Respostas antigas sem hasMore encerram a leitura após a primeira página.
+      if (envelope.hasMore !== true || batch.length === 0) return questions;
+      page += 1;
+    }
   },
 
   /** Lista paginada por prova; `search` ativa ordenação por relevância (busca semântica leve no servidor). */

@@ -5,11 +5,19 @@ import { safeImageUrl } from './safeImageUrl';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('safeImageUrl', () => {
-  it('allows same-origin paths and approved HTTPS hosts', () => {
-    expect(safeImageUrl('/assets/question.png')).toBe(new URL('/assets/question.png', window.location.origin).href);
+  it('allows HTTPS databricks.com and its subdomains plus the approved raw repository', () => {
+    expect(safeImageUrl('https://databricks.com/question.png')).toBe('https://databricks.com/question.png');
     expect(safeImageUrl('https://docs.databricks.com/images/question.png')).toBe('https://docs.databricks.com/images/question.png');
+    expect(safeImageUrl('https://deep.nested.databricks.com/images/question.png')).toBe('https://deep.nested.databricks.com/images/question.png');
     expect(safeImageUrl('https://images.databricks.com/question.png')).toBe('https://images.databricks.com/question.png');
     expect(safeImageUrl('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png')).toBe('https://raw.githubusercontent.com/pedrotramos/mock-test-images/main/image.png');
+  });
+
+  it('allows localhost only in development and rejects non-allowlisted same-origin production URLs', () => {
+    expect(safeImageUrl('http://localhost:5173/question.png', { development: true })).toBe('http://localhost:5173/question.png');
+    expect(safeImageUrl('http://localhost:5173/question.png', { development: false })).toBeNull();
+    expect(safeImageUrl('https://app.example.test/assets/question.png', { development: false })).toBeNull();
+    expect(safeImageUrl('/assets/question.png', { development: false })).toBeNull();
   });
 
   it.each(['png', 'jpeg', 'gif', 'webp'])('allows valid base64 data:image/%s for image fields', (mime) => {
@@ -30,6 +38,7 @@ describe('safeImageUrl', () => {
   it.each([
     'javascript:alert(1)',
     'http://databricks.com/question.png',
+    'https://databricks.com.attacker.example/image.png',
     'https://tracker.example/pixel.png',
     '//tracker.example/pixel.png',
     'https://user:password@databricks.com/image.png',

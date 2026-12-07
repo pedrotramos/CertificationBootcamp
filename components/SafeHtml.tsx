@@ -29,8 +29,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     const safeSrc = candidateSrc.startsWith('data:') ? null : safeImageUrl(candidateSrc);
     node.removeAttribute('srcset');
     if (!safeSrc) {
-      node.removeAttribute('src');
-      node.removeAttribute('referrerpolicy');
+      node.remove();
       return;
     }
     node.setAttribute('src', safeSrc);
