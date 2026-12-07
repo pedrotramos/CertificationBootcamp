@@ -84,8 +84,8 @@ describe('SafeHtml', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
     expect(html).not.toMatch(/cdn\.tailwindcss\.com|esm\.sh|type=["']importmap/i);
     expect(html).toContain('Content-Security-Policy');
-    expect(html).toMatch(/img-src data:[^;]*https:\/\/\*\.databricks\.com/i);
-    expect(html).not.toMatch(/img-src[^;]*['"]self['"]/i);
+    expect(html).toMatch(/img-src 'self' data:[^;]*https:\/\/\*\.databricks\.com/i);
+    expect(html).toMatch(/img-src[^;]*'self'/i);
     expect(html).not.toMatch(/img-src[^;]*localhost/i);
     expect(html).toContain('https://*.databricks.com');
   });

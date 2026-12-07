@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { hasUnboundedHttpsConnectSource } from './buildSecurityChecks.mjs';
+import { findBlockedSameOriginImages, hasUnboundedHttpsConnectSource } from './buildSecurityChecks.mjs';
 
 const root = new URL('../dist/', import.meta.url).pathname;
 const files = [];
@@ -23,6 +23,7 @@ if (/<script\b[^>]*type=["']importmap["']/i.test(html)) problems.push('import ma
 if (/cdn\.tailwindcss\.com|esm\.sh/i.test(output)) problems.push('runtime CDN reference');
 if (!/Content-Security-Policy/i.test(html)) problems.push('missing Content-Security-Policy meta');
 if (hasUnboundedHttpsConnectSource(html)) problems.push('unbounded HTTPS connect-src');
+for (const ref of findBlockedSameOriginImages(html, output)) problems.push(`same-origin image blocked by CSP img-src (missing 'self'): ${ref}`);
 if (output.includes('GEMINI')) problems.push('GEMINI build-time secret placeholder');
 
 if (problems.length > 0) {
