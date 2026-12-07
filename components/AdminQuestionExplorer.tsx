@@ -69,6 +69,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
     const [list, setList] = useState<Question[]>([]);
     const [browseTotal, setBrowseTotal] = useState(0);
     const [browseHasMore, setBrowseHasMore] = useState<boolean | undefined>();
+    const [browseNextOffset, setBrowseNextOffset] = useState<number | undefined>();
+    const [browseOffset, setBrowseOffset] = useState<number | undefined>();
+    const [browseOffsetHistory, setBrowseOffsetHistory] = useState<Array<number | undefined>>([undefined]);
     const [page, setPage] = useState(1);
     const [searchInput, setSearchInput] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -103,6 +106,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
 
     useEffect(() => {
         setPage(1);
+        setBrowseOffset(undefined);
+        setBrowseNextOffset(undefined);
+        setBrowseOffsetHistory([undefined]);
     }, [debouncedSearch, exploreCategory]);
 
     useEffect(() => {
@@ -135,6 +141,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             setList([]);
             setBrowseTotal(0);
             setBrowseHasMore(undefined);
+            setBrowseNextOffset(undefined);
+            setBrowseOffset(undefined);
+            setBrowseOffsetHistory([undefined]);
             setSemanticRanked(false);
             setSearchMatchMode(undefined);
             setListError(null);
@@ -149,6 +158,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: categoryForApi || undefined,
             })
@@ -157,9 +167,10 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 setList(res.questions);
                 setBrowseTotal(res.total);
                 setBrowseHasMore(res.hasMore);
+                setBrowseNextOffset(res.nextOffset);
                 setSemanticRanked(res.semanticRanked);
                 setSearchMatchMode(res.searchMatchMode);
-                if (res.page !== page) {
+                if (browseOffset === undefined && res.page !== page) {
                     setPage(res.page);
                 }
             })
@@ -176,9 +187,10 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [otpValidated, exploreExam, page, debouncedSearch, exploreCategory]);
+    }, [otpValidated, exploreExam, page, browseOffset, debouncedSearch, exploreCategory]);
 
     const totalPages = Math.max(1, Math.ceil(browseTotal / BROWSE_PAGE_SIZE) || 1);
+    const displayedOffset = browseOffset ?? (page - 1) * BROWSE_PAGE_SIZE;
 
     useEffect(() => {
         const ids = new Set(editOptions.map((o) => o.id));
@@ -389,15 +401,17 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: exploreCategory.trim() || undefined,
             });
             setList(res.questions);
             setBrowseTotal(res.total);
             setBrowseHasMore(res.hasMore);
+            setBrowseNextOffset(res.nextOffset);
             setSemanticRanked(res.semanticRanked);
             setSearchMatchMode(res.searchMatchMode);
-            if (res.page !== page) {
+            if (browseOffset === undefined && res.page !== page) {
                 setPage(res.page);
             }
             onMutate?.();
@@ -419,6 +433,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                 exam: exploreExam.trim(),
                 page,
                 pageSize: BROWSE_PAGE_SIZE,
+                offset: browseOffset,
                 search: debouncedSearch,
                 category: exploreCategory.trim() || undefined,
             });
@@ -426,8 +441,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
             setBrowseTotal(res.total);
             setBrowseHasMore(res.hasMore);
             setSemanticRanked(res.semanticRanked);
+            setBrowseNextOffset(res.nextOffset);
             setSearchMatchMode(res.searchMatchMode);
-            if (res.page !== page) {
+            if (browseOffset === undefined && res.page !== page) {
                 setPage(res.page);
             }
             onMutate?.();
@@ -501,6 +517,9 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         setExploreExam(e.target.value);
                         setExploreCategory('');
                         setPage(1);
+                        setBrowseOffset(undefined);
+                        setBrowseNextOffset(undefined);
+                        setBrowseOffsetHistory([undefined]);
                     }}
                     disabled={!otpValidated || loadingExams}
                 >
@@ -558,7 +577,7 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         </span>
                         {browseTotal > 0 && (
                             <span className="tabular-nums">
-                                Página {page} / {totalPages}
+                                Página {page} · Questões {displayedOffset + 1}–{displayedOffset + list.length} de {browseTotal}
                             </span>
                         )}
                     </div>
@@ -598,7 +617,12 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                         <div className="flex flex-wrap items-center justify-center gap-2">
                             <button
                                 type="button"
-                                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                onClick={() => {
+                                    const previousOffset = browseOffsetHistory[browseOffsetHistory.length - 2];
+                                    setBrowseOffset(previousOffset);
+                                    setBrowseOffsetHistory((history) => history.slice(0, -1));
+                                    setPage((p) => Math.max(1, p - 1));
+                                }}
                                 disabled={loadingList || page <= 1}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
@@ -606,7 +630,11 @@ const AdminQuestionExplorer: React.FC<AdminQuestionExplorerProps> = ({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setPage((p) => browseHasMore === true ? p + 1 : Math.min(totalPages, p + 1))}
+                                onClick={() => {
+                                    setBrowseOffsetHistory((history) => [...history, browseNextOffset]);
+                                    setBrowseOffset(browseNextOffset);
+                                    setPage((p) => browseHasMore === true ? p + 1 : Math.min(totalPages, p + 1));
+                                }}
                                 disabled={loadingList || !(browseHasMore ?? page < totalPages)}
                                 className="px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
                             >

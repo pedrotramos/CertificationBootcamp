@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { AppState, User, Question, ExamResult, Answers } from './types';
-import { dbService, ApiError, loadReviewQuestions } from './services/dbService';
+import { dbService, ApiError, loadReviewQuestions, userFacingApiErrorMessage } from './services/dbService';
 import { SIMULADO_QUESTION_COUNT } from './constants/simulado';
 // import { geminiService } from './services/geminiService';
 import Button from './components/Button';
@@ -174,6 +174,7 @@ const App: React.FC = () => {
   const [examsLoadFailed, setExamsLoadFailed] = useState(false);
   const [examsReloadKey, setExamsReloadKey] = useState(0);
   const [questionsLoadFailed, setQuestionsLoadFailed] = useState(false);
+  const [questionsLoadErrorMessage, setQuestionsLoadErrorMessage] = useState<string | null>(null);
   const [questionsReloadKey, setQuestionsReloadKey] = useState(0);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
@@ -323,6 +324,7 @@ const App: React.FC = () => {
           setSelectedExam(examToUse);
         }
         setQuestionsLoadFailed(false);
+        setQuestionsLoadErrorMessage(null);
         try {
           const q = await dbService.getQuestions(examToUse);
           setQuestions(q);
@@ -333,6 +335,7 @@ const App: React.FC = () => {
             return;
           }
           console.error('Error loading questions:', err);
+          setQuestionsLoadErrorMessage(userFacingApiErrorMessage(err, 'Não foi possível carregar as perguntas. Verifique sua conexão.'));
           setQuestionsLoadFailed(true);
         }
       }
@@ -623,7 +626,7 @@ const App: React.FC = () => {
     const review = await loadReviewQuestions(userId, exam);
     setHasResults(true);
     setQuestions(orderByAnswers(review.questions, results[0]));
-    setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason });
+    setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
     navigate('/results');
   };
 
@@ -643,7 +646,7 @@ const App: React.FC = () => {
     try {
       const review = await loadReviewQuestions(user._id.toString(), result.exam, resultId);
       setQuestions(orderByAnswers(review.questions, result));
-      setFinalResult({ ...result, reviewAvailable: review.reviewAvailable, reason: review.reason });
+      setFinalResult({ ...result, reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error('Error loading attempt review:', err);
@@ -706,7 +709,7 @@ const App: React.FC = () => {
       if (results.length > 0) {
         const review = await loadReviewQuestions(user._id.toString(), examToUse);
         setQuestions(review.questions);
-        setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason });
+        setFinalResult({ ...results[0], reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
         navigate('/results');
       } else {
         navigate('/');
@@ -1003,7 +1006,7 @@ const App: React.FC = () => {
       review.questions.sort((a, b) => (position.get(a._id?.toString() || '') ?? 0) - (position.get(b._id?.toString() || '') ?? 0));
       setQuestions(review.questions);
 
-      setFinalResult({ ...savedResult, reviewAvailable: review.reviewAvailable, reason: review.reason });
+      setFinalResult({ ...savedResult, reviewAvailable: review.reviewAvailable, reason: review.reason, reviewUnavailableMessage: review.unavailableMessage });
       setEarlySubmitWait(null);
       setHasResults(true);
       clearExamProgress(); // Clear progress after exam is completed
@@ -1019,7 +1022,7 @@ const App: React.FC = () => {
         setEarlySubmitWait({ deadline: earlySubmissionDeadline(err.remainingSeconds), remainingSeconds: err.remainingSeconds ?? null });
         setErrorMsg(null);
       } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar a prova. Tente novamente.');
+        setErrorMsg(userFacingApiErrorMessage(err, 'Não foi possível enviar a prova. Tente novamente.'));
       }
     } finally {
       setIsSubmitting(false);
@@ -1040,7 +1043,7 @@ const App: React.FC = () => {
           <div className="max-w-md mx-auto py-16 px-4 text-center space-y-4" role={questionsLoadFailed ? 'alert' : 'status'}>
             {questionsLoadFailed ? (
               <>
-                <p className="text-sm font-bold text-red-700">Não foi possível carregar as perguntas. Verifique sua conexão.</p>
+                <p className="text-sm font-bold text-red-700">{questionsLoadErrorMessage || 'Não foi possível carregar as perguntas. Verifique sua conexão.'}</p>
                 <div className="flex items-center justify-center gap-3">
                   <Button onClick={() => setQuestionsReloadKey(k => k + 1)}>Tentar novamente</Button>
                   <Button variant="outline" onClick={() => navigate('/')}>Voltar</Button>

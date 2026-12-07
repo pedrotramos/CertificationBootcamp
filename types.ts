@@ -36,6 +36,10 @@ export interface BrowseQuestionsResponse {
   total: number;
   page: number;
   pageSize: number;
+  offset?: number;
+  returned?: number;
+  truncated?: boolean;
+  nextOffset?: number;
   hasMore?: boolean;
   semanticRanked: boolean;
   searchMatchMode?: 'strict' | 'relaxed';
@@ -55,6 +59,8 @@ export interface ExamResult {
   /** Motivo retornado pelo endpoint de revisão: LOW_EFFORT, EXPIRED ou NO_RESULT. */
   reason?: string;
   reviewReason?: string;
+  /** Mensagem local quando o backend não consegue entregar o corpo da revisão. */
+  reviewUnavailableMessage?: string;
   /** número da tentativa do usuário nesta prova (1, 2, …) */
   attempt?: number;
   answers: {

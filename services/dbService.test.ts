@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ApiError, dbService, loadReviewQuestions } from './dbService';
+import { ApiError, dbService, loadReviewQuestions, userFacingApiErrorMessage } from './dbService';
 
 function backendFixture<T>(name: string): T {
   return JSON.parse(readFileSync(join(process.cwd(), 'services/fixtures/backend-contract', `${name}.json`), 'utf8')) as T;
@@ -52,6 +52,21 @@ describe('dbService – erros da API', () => {
     expect(erro.remainingSeconds).toBe(12);
   });
 
+  it('exibe mensagem clara para RESPONSE_TOO_LARGE na prova e trata revisão como indisponível', async () => {
+    const fixture = backendFixture<unknown>('response-too-large-503');
+    responder(503, fixture);
+    const examError = await dbService.getQuestions('Exam').catch(error => error);
+    expect(examError).toMatchObject({ status: 503, code: 'RESPONSE_TOO_LARGE' });
+    expect(userFacingApiErrorMessage(examError, 'fallback')).toBe('Conteúdo temporariamente indisponível, avise o suporte.');
+
+    responder(503, fixture);
+    await expect(loadReviewQuestions('large-review-user', 'Exam')).resolves.toEqual({
+      questions: [],
+      reviewAvailable: false,
+      unavailableMessage: 'Conteúdo temporariamente indisponível, avise o suporte.',
+    });
+  });
+
   it('preserva o contrato reviewAvailable/reason do backend para revisão indisponível', async () => {
     responder(200, { data: [], reviewAvailable: false, reason: 'LOW_EFFORT' });
     await expect(dbService.getAnsweredQuestions('u1', 'Exam')).resolves.toEqual({
@@ -96,17 +111,39 @@ describe('dbService – erros da API', () => {
     });
   });
 
-  it('carrega sequencialmente todas as páginas de listAll enquanto hasMore for true', async () => {
+  it('segue nextOffset em páginas listAll truncadas sem repetir ou pular questões', async () => {
     dbService.setAdminAuth('admin@databricks.com', '123456', 'admin-token');
+    const firstPage = backendFixture<{ data: Array<{ _id: string }>; hasMore: boolean; truncated: boolean; nextOffset: number }>('admin-listall-truncated');
+    const lastBatch = Array.from({ length: 10 }, (_, index) => ({ _id: `q${index + 2}` }));
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [{ _id: 'q1' }], total: 501, page: 1, pageSize: 500, hasMore: true }) })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [{ _id: 'q2' }], total: 501, page: 2, pageSize: 500, hasMore: false }) });
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => firstPage })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [{ _id: 'q1' }], total: 12, page: 1, pageSize: 500, offset: 1, returned: 1, truncated: true, nextOffset: 2, hasMore: true }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: lastBatch, total: 12, page: 1, pageSize: 500, offset: 2, returned: 10, truncated: false, nextOffset: 12, hasMore: false }) });
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(dbService.listAllQuestionsForExam('Exam P')).resolves.toEqual([{ _id: 'q1' }, { _id: 'q2' }]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const result = await dbService.listAllQuestionsForExam('Exam P');
+    const ids = result.map(({ _id }) => _id);
+    expect(ids).toEqual(['000000000000000000000010', 'q1', ...Array.from({ length: 10 }, (_, index) => `q${index + 2}`)]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[0][0]).toContain('page=1&pageSize=500');
-    expect(fetchMock.mock.calls[1][0]).toContain('page=2&pageSize=500');
+    expect(fetchMock.mock.calls[1][0]).toContain('offset=1');
+    expect(fetchMock.mock.calls[2][0]).toContain('offset=2');
+  });
+
+  it('usa nextOffset de browse como cursor e mantém compatibilidade page/hasMore', async () => {
+    dbService.setAdminAuth('admin@databricks.com', '123456', 'admin-token');
+    const truncated = backendFixture<{ data: { questions: Array<{ _id: string }>; total: number; nextOffset: number; truncated: boolean } }>('admin-browse-truncated');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => truncated })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: { questions: [{ _id: 'q3' }], total: 10, page: 1, pageSize: 10, semanticRanked: false, truncated: false, nextOffset: 4 } }) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await dbService.browseQuestions({ exam: 'P', pageSize: 10 });
+    expect(first.hasMore).toBe(true);
+    expect(first.nextOffset).toBe(3);
+    const second = await dbService.browseQuestions({ exam: 'P', page: 2, pageSize: 10, offset: first.nextOffset });
+    expect(second.questions.map(({ _id }) => _id)).toEqual(['q3']);
+    expect(fetchMock.mock.calls[1][0]).toContain('offset=3');
   });
 
   it('mantém compatibilidade com listAll sem hasMore e com o formato antigo de array', async () => {
@@ -119,6 +156,18 @@ describe('dbService – erros da API', () => {
     await expect(dbService.listAllQuestionsForExam('Exam')).resolves.toEqual([{ _id: 'q1' }]);
     await expect(dbService.listAllQuestionsForExam('Legacy')).resolves.toEqual([{ _id: 'legacy' }]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('continua pela página seguinte quando o backend antigo só fornece hasMore/page', async () => {
+    dbService.setAdminAuth('admin@databricks.com', '123456', 'admin-token');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [{ _id: 'q1' }], total: 2, page: 1, pageSize: 500, hasMore: true }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [{ _id: 'q2' }], total: 2, page: 2, pageSize: 500, hasMore: false }) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(dbService.listAllQuestionsForExam('Legacy pages')).resolves.toEqual([{ _id: 'q1' }, { _id: 'q2' }]);
+    expect(fetchMock.mock.calls[1][0]).toContain('page=2&pageSize=500');
+    expect(fetchMock.mock.calls[1][0]).not.toContain('offset=');
   });
 
   it('domínio não liberado chega como FORBIDDEN', async () => {

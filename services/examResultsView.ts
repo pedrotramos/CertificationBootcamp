@@ -21,13 +21,13 @@ export function prepareExamResultsView(result: ExamResult, questions: Question[]
   const reason = (result.reason ?? result.reviewReason ?? '').toUpperCase();
   const unavailableMessage = !reviewUnavailable
     ? null
-    : result.expired || reason === 'EXPIRED'
+    : result.reviewUnavailableMessage ?? (result.expired || reason === 'EXPIRED'
       ? 'Revisão indisponível: o tempo da prova expirou.'
       : reason === 'LOW_EFFORT'
         ? 'Revisão indisponível: esta tentativa não liberou o gabarito.'
         : reason === 'NO_RESULT'
           ? 'Revisão indisponível: nenhum resultado foi encontrado para esta tentativa.'
-        : 'Revisão indisponível.';
+        : 'Revisão indisponível.');
   const totalQuestions = Number.isFinite(result.totalQuestions) && result.totalQuestions > 0
     ? result.totalQuestions
     : 0;

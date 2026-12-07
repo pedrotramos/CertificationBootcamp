@@ -21,6 +21,14 @@ export interface ReviewQuestionsResult {
   questions: Question[];
   reviewAvailable: boolean;
   reason?: ReviewUnavailableReason;
+  unavailableMessage?: string;
+}
+
+export const RESPONSE_TOO_LARGE_USER_MESSAGE = 'Conteúdo temporariamente indisponível, avise o suporte.';
+
+export function userFacingApiErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === 'RESPONSE_TOO_LARGE') return RESPONSE_TOO_LARGE_USER_MESSAGE;
+  return error instanceof Error ? error.message : fallback;
 }
 
 const cache = new Map<string, CacheEntry<any>>();
@@ -294,6 +302,9 @@ export async function loadReviewQuestions(userId: string, exam: string, resultId
     if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
       return { questions: [], reviewAvailable: false };
     }
+    if (error instanceof ApiError && error.status === 503 && error.code === 'RESPONSE_TOO_LARGE') {
+      return { questions: [], reviewAvailable: false, unavailableMessage: RESPONSE_TOO_LARGE_USER_MESSAGE };
+    }
     throw error;
   }
 }
@@ -396,10 +407,12 @@ export const dbService = {
     const pageSize = 500;
     const questions: Question[] = [];
     let page = 1;
+    let offset: number | undefined;
 
     while (true) {
+      const offsetQuery = offset === undefined ? '' : `&offset=${encodeURIComponent(String(offset))}`;
       const body = await apiRequest<unknown>(
-        `/questions?exam=${q}&listAll=1&page=${page}&pageSize=${pageSize}`,
+        `/questions?exam=${q}&listAll=1&page=${page}&pageSize=${pageSize}${offsetQuery}`,
         { headers: adminHeaders() },
         false,
       );
@@ -407,12 +420,25 @@ export const dbService = {
       if (Array.isArray(body)) return questions.concat(body as Question[]);
       if (!body || typeof body !== 'object') return questions;
 
-      const envelope = body as { data?: unknown; hasMore?: unknown };
+      const envelope = body as { data?: unknown; hasMore?: unknown; truncated?: unknown; nextOffset?: unknown; total?: unknown };
       const batch = Array.isArray(envelope.data) ? envelope.data as Question[] : [];
       questions.push(...batch);
-      // Respostas antigas sem hasMore encerram a leitura após a primeira página.
-      if (envelope.hasMore !== true || batch.length === 0) return questions;
-      page += 1;
+      const nextOffset = typeof envelope.nextOffset === 'number' && Number.isInteger(envelope.nextOffset)
+        ? envelope.nextOffset
+        : undefined;
+      const hasMore = typeof envelope.hasMore === 'boolean'
+        ? envelope.hasMore
+        : envelope.truncated === true
+          || (nextOffset !== undefined && typeof envelope.total === 'number' && nextOffset < envelope.total);
+      if (!hasMore || batch.length === 0) return questions;
+      if (nextOffset !== undefined && nextOffset > (offset ?? 0)) {
+        offset = nextOffset;
+      } else if (offset !== undefined) {
+        offset += batch.length;
+      } else {
+        // Backends antigos não enviam nextOffset: mantém a paginação por número de página.
+        page += 1;
+      }
     }
   },
 
@@ -421,6 +447,7 @@ export const dbService = {
     exam: string;
     page?: number;
     pageSize?: number;
+    offset?: number;
     search?: string;
     category?: string;
   }): Promise<BrowseQuestionsResponse> => {
@@ -428,6 +455,7 @@ export const dbService = {
     const page = params.page ?? 1;
     const pageSize = params.pageSize ?? 25;
     let qs = `?exam=${e}&page=${encodeURIComponent(String(page))}&pageSize=${encodeURIComponent(String(pageSize))}`;
+    if (params.offset !== undefined) qs += `&offset=${encodeURIComponent(String(params.offset))}`;
     const s = (params.search ?? '').trim();
     if (s.length >= 2) {
       qs += `&search=${encodeURIComponent(s)}`;
@@ -436,7 +464,11 @@ export const dbService = {
     if (cat) {
       qs += `&category=${encodeURIComponent(cat)}`;
     }
-    return apiRequest<BrowseQuestionsResponse>(`/questions/browse${qs}`, { headers: adminHeaders() });
+    const response = await apiRequest<BrowseQuestionsResponse>(`/questions/browse${qs}`, { headers: adminHeaders() });
+    if (response.hasMore === undefined && response.nextOffset !== undefined) {
+      return { ...response, hasMore: response.nextOffset < response.total };
+    }
+    return response;
   },
 
   updateQuestion: async (id: string, question: Omit<Question, '_id'>): Promise<Question> => {

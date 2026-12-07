@@ -64,6 +64,16 @@ describe('prepareExamResultsView', () => {
     expect(view.unavailableMessage).toBe('Revisão indisponível: nenhum resultado foi encontrado para esta tentativa.');
   });
 
+  it('preserves the grade and shows the support message when review exceeds the response limit', () => {
+    const view = prepareExamResultsView(result({
+      reviewAvailable: false,
+      reviewUnavailableMessage: 'Conteúdo temporariamente indisponível, avise o suporte.',
+    }), []);
+    expect(view.percentage).toBe(60);
+    expect(view.items).toEqual([]);
+    expect(view.unavailableMessage).toBe('Conteúdo temporariamente indisponível, avise o suporte.');
+  });
+
   it('preserves omitted image flags for the results renderer when image URLs are absent', () => {
     const omittedQuestion = question('q-omitted');
     omittedQuestion.enunciadoImageOmitted = true;
