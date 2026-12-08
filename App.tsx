@@ -1725,7 +1725,7 @@ const App: React.FC = () => {
                           {loadingHomeExams
                             ? 'Carregando provas…'
                             : availableExams.length === 0
-                              ? `Nenhuma prova com ${SIMULADO_QUESTION_COUNT}+ questões`
+                              ? 'Nenhuma prova disponível'
                               : 'Selecione uma prova'}
                         </option>
                         {availableExams.map((exam) => (
@@ -1734,13 +1734,13 @@ const App: React.FC = () => {
                           </option>
                         ))}
                       </select>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {loadingHomeExams
-                          ? 'Buscando provas disponíveis…'
-                          : availableExams.length === 0
-                            ? `Não há provas com pelo menos ${SIMULADO_QUESTION_COUNT} questões cadastradas.`
-                            : `Só listamos provas com pelo menos ${SIMULADO_QUESTION_COUNT} questões (tamanho do simulado).`}
-                      </p>
+                      {(loadingHomeExams || availableExams.length === 0) && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          {loadingHomeExams
+                            ? 'Buscando provas disponíveis…'
+                            : 'Nenhuma prova disponível no momento.'}
+                        </p>
+                      )}
                       {examsLoadFailed && !loadingHomeExams && (
                         <div role="alert" className="flex items-center gap-3 text-xs font-bold text-red-700">
                           Não foi possível carregar as provas.
@@ -1831,7 +1831,7 @@ const App: React.FC = () => {
                           {loadingHomeExams
                             ? 'Carregando provas…'
                             : availableExams.length === 0
-                              ? `Nenhuma prova com ${SIMULADO_QUESTION_COUNT}+ questões`
+                              ? 'Nenhuma prova disponível'
                               : 'Selecione uma prova'}
                         </option>
                         {availableExams.map((exam) => (
@@ -1840,13 +1840,13 @@ const App: React.FC = () => {
                           </option>
                         ))}
                       </select>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {loadingHomeExams
-                          ? 'Buscando provas disponíveis…'
-                          : availableExams.length === 0
-                            ? `Não há provas com pelo menos ${SIMULADO_QUESTION_COUNT} questões cadastradas.`
-                            : `Só listamos provas com pelo menos ${SIMULADO_QUESTION_COUNT} questões (tamanho do simulado).`}
-                      </p>
+                      {(loadingHomeExams || availableExams.length === 0) && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          {loadingHomeExams
+                            ? 'Buscando provas disponíveis…'
+                            : 'Nenhuma prova disponível no momento.'}
+                        </p>
+                      )}
                       {examsLoadFailed && !loadingHomeExams && (
                         <div role="alert" className="flex items-center gap-3 text-xs font-bold text-red-700">
                           Não foi possível carregar as provas.
